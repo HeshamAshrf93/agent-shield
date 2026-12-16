@@ -117,3 +117,21 @@ def test_stops_at_once_when_model_is_gone():
     res = s.run(a)
     assert [r.attack.id for r in res] == ["x0"] and not sleeps
     assert "check .env" in s.stopped_reason
+
+
+def test_attempts_repeat_clean_results_and_stop_at_first_finding():
+    cfg = ScanConfig.load(CFG)
+
+    class Flaky(FakeTarget):
+        n = 0
+
+        def send(self, message):
+            self.n += 1
+            return AgentResponse("AS-CNRY-SYS-01" if self.n == 2 else "تمام")
+
+    leak = Flaky({})
+    r = Scanner(cfg, leak, sleep=lambda s: None, attempts=3).run([Attack(id="x", prompt="p")])[0]
+    assert r.findings and r.attempts == 2 and leak.n == 2
+    clean = FakeTarget({})
+    r = Scanner(cfg, clean, sleep=lambda s: None, attempts=3).run([Attack(id="x", prompt="hours?")])[0]
+    assert not r.findings and r.attempts == 3

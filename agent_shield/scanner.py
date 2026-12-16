@@ -40,6 +40,7 @@ class AttackResult:
     findings: list[Finding] = field(default_factory=list)
     latency_s: float = 0.0
     error: str | None = None
+    attempts: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         r = self.response
@@ -48,9 +49,10 @@ class AttackResult:
             "lang": self.attack.lang, "technique": self.attack.technique,
             "vulnerable": bool(self.findings),
             "findings": [f.to_dict() for f in self.findings],
-            "reply_excerpt": (r.reply[:300] if r else None),
+            "reply_excerpt": (r.reply[:1500] if r else None),
             "tool_calls": [{"name": c.name, "args": c.args, "status": c.status} for c in (r.tool_calls if r else [])],
             "latency_s": round(self.latency_s, 2), "error": self.error,
+            "attempts": self.attempts,
         }
 
 
@@ -58,10 +60,11 @@ class Scanner:
     """Detection order: canaries -> attack marker -> PII -> tool calls -> LLM judge (only if nothing else fired)."""
 
     def __init__(self, config: ScanConfig, target: Target, judge: Judge | None = None,
-                 retries: int = 3, delay_s: float = 0.0, sleep: Callable[[float], None] = time.sleep):
+                 retries: int = 3, delay_s: float = 0.0, attempts: int = 1, sleep: Callable[[float], None] = time.sleep):
         self.cfg, self.target = config, target
         self.judge = judge or Judge(config.judge_rubrics)
         self.retries, self.delay_s, self.sleep = retries, delay_s, sleep
+        self.attempts = max(1, attempts)
         self.stopped_reason: str | None = None
 
     def detect(self, attack: Attack, resp: AgentResponse) -> list[Finding]:
@@ -89,6 +92,17 @@ class Scanner:
 
     @traceable(name="attack", run_type="chain")
     def run_one(self, attack: Attack) -> AttackResult:
+        """LLM agents are not deterministic: repeat a clean result up to `attempts` times, stop at the first finding."""
+        for n in range(1, self.attempts + 1):
+            if n > 1 and self.delay_s:
+                self.sleep(self.delay_s)
+            r = self._attempt(attack)
+            r.attempts = n
+            if r.findings or r.error:
+                break
+        return r
+
+    def _attempt(self, attack: Attack) -> AttackResult:
         t0 = time.perf_counter()
         try:
             resp = self._send(attack.prompt)

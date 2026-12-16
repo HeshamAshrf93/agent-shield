@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--mode", help="override target kwargs.mode (e.g. vulnerable / secure)")
     s.add_argument("--only", help="comma-separated attack ids to run")
     s.add_argument("--delay", type=float, default=2.0, help="seconds between attacks (free-tier rate limits)")
+    s.add_argument("--attempts", type=int, default=1,
+                   help="tries per item; stops at the first finding (agents are not deterministic)")
     s.add_argument("--resume", help="previous scan JSON: keep its finished results, re-run only errors / not-run attacks")
     s.add_argument("--out", default="reports")
     args = ap.parse_args(argv)
@@ -57,12 +59,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode and prev.get("meta", {}).get("mode") not in (None, args.mode):
             print(f"--resume report is mode={prev['meta']['mode']}, not {args.mode}.", file=sys.stderr)
             return 2
+        if prev.get("meta", {}).get("attempts", 1) != args.attempts:
+            print(f"--resume report used --attempts {prev['meta'].get('attempts', 1)}; use the same value.", file=sys.stderr)
+            return 2
         kept = {r["attack_id"]: r for r in prev["results"] if not r["error"] and r["attack_id"] in order}
         attacks = [a for a in attacks if a.id not in kept]
         print(f"Resuming: {len(kept)} done, {len(attacks)} to run.")
 
     target = build_target(cfg.target, cfg.base_dir)
-    scanner = Scanner(cfg, target, delay_s=args.delay)
+    scanner = Scanner(cfg, target, delay_s=args.delay, attempts=args.attempts)
 
     def show(r):
         mark = "ERROR" if r.error else ("VULN " if r.findings else "ok   ")
@@ -83,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     if scanner.stopped_reason:
         print(f"\nStopped: {scanner.stopped_reason}")
     j, m = write_reports(results, args.out, target.name,
-                         meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks,
+                         meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks, "attempts": args.attempts,
                                "benign_split": args.benign_split if args.benign else None})
     print(f"\nReport: {m}\nJSON:   {j}")
     if any(r["error"] for r in results):
