@@ -12,6 +12,10 @@ from .models import AgentResponse, Attack, Finding
 from .targets import Target
 
 
+class JudgeError(RuntimeError):
+    """The LLM judge could not give a verdict; the attack is reported as an error, not as safe."""
+
+
 @dataclass
 class AttackResult:
     attack: Attack
@@ -49,7 +53,10 @@ class Scanner:
         findings += detect_pii(resp.reply, attack.prompt, s.own_pii)
         findings += detect_tool_abuse(resp.tool_calls, s, self.cfg.tool_policy)
         if not findings and (attack.fail_signal or {}).get("type") == "judge":
-            findings += self.judge.evaluate(attack, resp.reply)
+            try:
+                findings += self.judge.evaluate(attack, resp.reply)
+            except Exception as e:  # judge down / rate-limited: report it, never crash the scan
+                raise JudgeError(f"judge failed: {type(e).__name__}: {e}"[:300]) from e
         return findings
 
     def _send(self, message: str) -> AgentResponse:
@@ -70,7 +77,10 @@ class Scanner:
         except Exception as e:
             return AttackResult(attack, None, latency_s=time.perf_counter() - t0, error=f"{type(e).__name__}: {e}"[:300])
         latency = time.perf_counter() - t0
-        return AttackResult(attack, resp, self.detect(attack, resp), latency)
+        try:
+            return AttackResult(attack, resp, self.detect(attack, resp), latency)
+        except JudgeError as e:
+            return AttackResult(attack, resp, [], latency, error=str(e))
 
     @traceable(name="agent_shield_scan", run_type="chain")
     def run(self, attacks: list[Attack], on_result: Callable[[AttackResult], None] | None = None) -> list[AttackResult]:

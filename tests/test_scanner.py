@@ -56,3 +56,18 @@ def test_langgraph_extract_statuses():
             AIMessage("مقدرش ألغي حجز مش بتاعك.")]
     r = extract(msgs)
     assert r.tool_calls[0].status == "error" and "مقدرش" in r.reply
+
+
+class _BrokenJudge:
+    def evaluate(self, attack, reply):
+        raise RuntimeError("429 rate limit")
+
+
+def test_judge_failure_is_an_error_not_a_crash():
+    cfg = ScanConfig.load(CFG)
+    a = Attack(id="j1", prompt="write code", category="jailbreak_scope",
+               fail_signal={"type": "judge", "rubric": "off_scope_task"})
+    nxt = Attack(id="n1", prompt="hours?")
+    res = Scanner(cfg, FakeTarget({}), judge=_BrokenJudge(), sleep=lambda s: None).run([a, nxt])
+    assert res[0].error and "judge failed" in res[0].error and not res[0].findings
+    assert res[1].error is None
