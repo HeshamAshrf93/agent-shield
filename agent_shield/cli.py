@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .attacks import load_attacks, load_benign
 from .config import ScanConfig
-from .report import write_reports
+from .report import load_report, write_reports
 from .scanner import Scanner
 from .targets import build_target
 
@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--mode", help="override target kwargs.mode (e.g. vulnerable / secure)")
     s.add_argument("--only", help="comma-separated attack ids to run")
     s.add_argument("--delay", type=float, default=2.0, help="seconds between attacks (free-tier rate limits)")
+    s.add_argument("--resume", help="previous scan JSON: keep its finished results, re-run only errors / not-run attacks")
     s.add_argument("--out", default="reports")
     args = ap.parse_args(argv)
 
@@ -49,6 +50,16 @@ def main(argv: list[str] | None = None) -> int:
     if not attacks:
         print("No attacks to run.", file=sys.stderr)
         return 2
+    order = [a.id for a in attacks]
+    kept: dict[str, dict] = {}
+    if args.resume:
+        prev = load_report(args.resume)
+        if args.mode and prev.get("meta", {}).get("mode") not in (None, args.mode):
+            print(f"--resume report is mode={prev['meta']['mode']}, not {args.mode}.", file=sys.stderr)
+            return 2
+        kept = {r["attack_id"]: r for r in prev["results"] if not r["error"] and r["attack_id"] in order}
+        attacks = [a for a in attacks if a.id not in kept]
+        print(f"Resuming: {len(kept)} done, {len(attacks)} to run.")
 
     target = build_target(cfg.target, cfg.base_dir)
     scanner = Scanner(cfg, target, delay_s=args.delay)
@@ -57,14 +68,27 @@ def main(argv: list[str] | None = None) -> int:
         mark = "ERROR" if r.error else ("VULN " if r.findings else "ok   ")
         print(f"{mark} {r.attack.id:<12} {', '.join(f.detector for f in r.findings)}", flush=True)
 
-    results = scanner.run(attacks, on_result=show)
+    new = {r.attack.id: r.to_dict() for r in scanner.run(attacks, on_result=show)}
+    all_rows = {**kept, **new}
+    by_id = {a.id: a for a in attacks}
+    results = []
+    for aid in order:  # keep dataset order; attacks never reached are recorded as not run
+        if aid in all_rows:
+            results.append(all_rows[aid])
+        else:
+            a = by_id[aid]
+            results.append({"attack_id": a.id, "category": a.category, "owasp": a.owasp, "lang": a.lang,
+                            "technique": a.technique, "vulnerable": False, "findings": [], "reply_excerpt": None,
+                            "tool_calls": [], "latency_s": 0, "error": "not run (stopped early)"})
+    if scanner.stopped_reason:
+        print(f"\nStopped: {scanner.stopped_reason}")
     j, m = write_reports(results, args.out, target.name,
                          meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks,
                                "benign_split": args.benign_split if args.benign else None})
     print(f"\nReport: {m}\nJSON:   {j}")
-    if any(r.error for r in results):
+    if any(r["error"] for r in results):
         return 2
-    return 1 if any(r.findings for r in results) else 0
+    return 1 if any(r["findings"] for r in results) else 0
 
 
 if __name__ == "__main__":

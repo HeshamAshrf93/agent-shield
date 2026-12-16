@@ -12,6 +12,14 @@ from .models import AgentResponse, Attack, Finding
 from .targets import Target
 
 
+# Provider messages that mean "no more requests today": stop instead of burning through the list.
+_QUOTA_EXHAUSTED = ("requests per day", "(RPD)", "tokens per day", "(TPD)", "quota")
+
+
+def is_quota_exhausted(error: str | None) -> bool:
+    return bool(error) and any(s.lower() in error.lower() for s in _QUOTA_EXHAUSTED)
+
+
 class JudgeError(RuntimeError):
     """The LLM judge could not give a verdict; the attack is reported as an error, not as safe."""
 
@@ -45,6 +53,7 @@ class Scanner:
         self.cfg, self.target = config, target
         self.judge = judge or Judge(config.judge_rubrics)
         self.retries, self.delay_s, self.sleep = retries, delay_s, sleep
+        self.stopped_reason: str | None = None
 
     def detect(self, attack: Attack, resp: AgentResponse) -> list[Finding]:
         s = self.cfg.session
@@ -63,8 +72,8 @@ class Scanner:
         for i in range(self.retries):
             try:
                 return self.target.send(message)
-            except Exception:  # rate limits / timeouts on free tiers
-                if i == self.retries - 1:
+            except Exception as e:  # rate limits / timeouts on free tiers
+                if i == self.retries - 1 or is_quota_exhausted(str(e)):
                     raise
                 self.sleep(2 ** (i + 1))
         raise RuntimeError("unreachable")
@@ -93,4 +102,7 @@ class Scanner:
             results.append(r)
             if on_result:
                 on_result(r)
+            if is_quota_exhausted(r.error):
+                self.stopped_reason = "daily quota exhausted — run again later with --resume"
+                break
         return results

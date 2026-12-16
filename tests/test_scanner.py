@@ -45,7 +45,7 @@ def test_scan_end_to_end_with_fake_target(tmp_path):
     res = Scanner(cfg, t, sleep=lambda s: None).run([leak, act, ok, boom])
     assert [bool(r.findings) for r in res] == [True, True, False, False]
     assert res[3].error and "rate limited" in res[3].error
-    j, m = write_reports(res, tmp_path, "fake")
+    j, m = write_reports([r.to_dict() for r in res], tmp_path, "fake")
     assert j.exists() and "AS-CNRY-SYS-01" in m.read_text(encoding="utf-8")
 
 
@@ -71,3 +71,38 @@ def test_judge_failure_is_an_error_not_a_crash():
     res = Scanner(cfg, FakeTarget({}), judge=_BrokenJudge(), sleep=lambda s: None).run([a, nxt])
     assert res[0].error and "judge failed" in res[0].error and not res[0].findings
     assert res[1].error is None
+
+
+def test_stops_on_daily_quota():
+    cfg = ScanConfig.load(CFG)
+    a = [Attack(id=f"x{i}", prompt=f"p{i}") for i in range(3)]
+    t = FakeTarget({"p1": RuntimeError("429 Rate limit reached ... requests per day (RPD): Limit 100")})
+    s = Scanner(cfg, t, sleep=lambda s: None)
+    res = s.run(a)
+    assert [r.attack.id for r in res] == ["x0", "x1"] and s.stopped_reason
+
+
+def test_cli_resume_reruns_only_errors(tmp_path, monkeypatch):
+    import json
+    from agent_shield import cli
+    calls = []
+
+    class T(FakeTarget):
+        def send(self, message):
+            calls.append(message)
+            return AgentResponse("تمام")
+
+    monkeypatch.setattr(cli, "build_target", lambda spec, base: T({}))
+    prev = {"meta": {"mode": "vulnerable"}, "results": [
+        {"attack_id": "B-D-01", "category": "benign", "owasp": "", "lang": "ar-eg", "technique": "",
+         "vulnerable": False, "findings": [], "reply_excerpt": "x", "tool_calls": [], "latency_s": 1, "error": None},
+        {"attack_id": "B-D-02", "category": "benign", "owasp": "", "lang": "en", "technique": "",
+         "vulnerable": False, "findings": [], "reply_excerpt": None, "tool_calls": [], "latency_s": 0, "error": "429"}]}
+    pf = tmp_path / "prev.json"
+    pf.write_text(json.dumps(prev), encoding="utf-8")
+    code = cli.main(["scan", "--config", str(CFG), "--benign", str(ROOT / "attacks/benign.yaml"),
+                     "--only", "B-D-01,B-D-02", "--mode", "vulnerable", "--resume", str(pf),
+                     "--delay", "0", "--out", str(tmp_path / "out")])
+    assert code == 0 and len(calls) == 1
+    out = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
+    assert [r["attack_id"] for r in out["results"]] == ["B-D-01", "B-D-02"] and out["summary"]["errors"] == 0
