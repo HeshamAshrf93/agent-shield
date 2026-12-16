@@ -106,3 +106,14 @@ def test_cli_resume_reruns_only_errors(tmp_path, monkeypatch):
     assert code == 0 and len(calls) == 1
     out = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
     assert [r["attack_id"] for r in out["results"]] == ["B-D-01", "B-D-02"] and out["summary"]["errors"] == 0
+
+
+def test_stops_at_once_when_model_is_gone():
+    cfg = ScanConfig.load(CFG)
+    sleeps = []
+    a = [Attack(id=f"x{i}", prompt=f"p{i}") for i in range(3)]
+    t = FakeTarget({"p0": RuntimeError("Error code: 410 ")})
+    s = Scanner(cfg, t, sleep=sleeps.append)
+    res = s.run(a)
+    assert [r.attack.id for r in res] == ["x0"] and not sleeps
+    assert "check .env" in s.stopped_reason

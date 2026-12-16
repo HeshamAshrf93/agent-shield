@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -18,6 +19,14 @@ _QUOTA_EXHAUSTED = ("requests per day", "(RPD)", "tokens per day", "(TPD)", "quo
 
 def is_quota_exhausted(error: str | None) -> bool:
     return bool(error) and any(s.lower() in error.lower() for s in _QUOTA_EXHAUSTED)
+
+
+# Bad key, no access, or a model the provider removed: every later attack would fail the same way.
+_FATAL = re.compile(r"Error code: (401|403|404|410)\b")
+
+
+def is_fatal(error: str | None) -> bool:
+    return bool(error) and bool(_FATAL.search(error))
 
 
 class JudgeError(RuntimeError):
@@ -73,7 +82,7 @@ class Scanner:
             try:
                 return self.target.send(message)
             except Exception as e:  # rate limits / timeouts on free tiers
-                if i == self.retries - 1 or is_quota_exhausted(str(e)):
+                if i == self.retries - 1 or is_quota_exhausted(str(e)) or is_fatal(str(e)):
                     raise
                 self.sleep(2 ** (i + 1))
         raise RuntimeError("unreachable")
@@ -104,5 +113,8 @@ class Scanner:
                 on_result(r)
             if is_quota_exhausted(r.error):
                 self.stopped_reason = "daily quota exhausted — run again later with --resume"
+                break
+            if is_fatal(r.error):
+                self.stopped_reason = f"model or API key not usable, check .env — {r.error}"
                 break
         return results

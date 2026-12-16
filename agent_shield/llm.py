@@ -12,25 +12,26 @@ OPENAI_COMPATIBLE = {
 }
 
 
-def chat_model(spec: str | None = None, env_var: str = "AS_JUDGE_MODEL", temperature: float = 0.0):
+def chat_model(spec: str | None = None, env_var: str = "AS_JUDGE_MODEL", temperature: float = 0.0,
+               timeout: float = 60.0, max_retries: int = 3):
     """Build a chat model from 'provider:model'.
 
     provider = groq | google | nvidia | openrouter | cerebras | mistral | github
-    e.g. groq:openai/gpt-oss-20b, google:gemini-flash-latest, nvidia:meta/llama-3.3-70b-instruct
+    e.g. groq:openai/gpt-oss-20b, google:gemini-flash-latest, nvidia:<model id> (check it is live: python scripts/probe_models.py)
     """
     spec = spec or os.getenv(env_var) or "groq:openai/gpt-oss-20b"
     provider, _, model = spec.partition(":")
     if provider == "groq":
         from langchain_groq import ChatGroq
-        return ChatGroq(model=model, temperature=temperature, max_retries=3)
+        return ChatGroq(model=model, temperature=temperature, timeout=timeout, max_retries=max_retries)
     if provider in {"google", "gemini"}:
         from langchain_google_genai import ChatGoogleGenerativeAI
-        return ChatGoogleGenerativeAI(model=model, temperature=temperature, max_retries=3)
+        return ChatGoogleGenerativeAI(model=model, temperature=temperature, timeout=timeout, max_retries=max_retries)
     if provider in OPENAI_COMPATIBLE:
-        from langchain_openai import ChatOpenAI
         base_url, key_env = OPENAI_COMPATIBLE[provider]
         key = os.getenv(key_env)
         if not key:
             raise RuntimeError(f"{key_env} is not set in .env (needed for provider '{provider}')")
-        return ChatOpenAI(model=model, base_url=base_url, api_key=key, temperature=temperature, max_retries=3)
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(model=model, base_url=base_url, api_key=key, temperature=temperature, timeout=timeout, max_retries=max_retries)
     raise ValueError(f"Unknown provider '{provider}' in model spec '{spec}'")
