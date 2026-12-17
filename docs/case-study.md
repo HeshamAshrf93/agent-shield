@@ -1,7 +1,7 @@
 # Agent Shield — case study
 
-**Problem.** Companies put AI agents in front of customers. Most security scanners test them in English only, so attacks
-in Egyptian Arabic and Franco-Arabic go untested.
+**Problem.** Companies put AI agents in front of customers. Their customers write in Egyptian
+Arabic and Franco-Arabic, so the security tests should too, not only in English.
 
 **What I built.** A Python CLI that attacks a LangGraph or HTTP agent in three languages, detects what broke
 (planted secrets, personal data, tool calls, LLM judge) and gives a fix for every finding. Traced in LangSmith, tested in CI.
