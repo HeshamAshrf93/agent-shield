@@ -108,6 +108,12 @@ That holdout is used up and now part of dev.
 - [ ] Holdout run (on Windows `scripts\v02_eval.cmd` does both steps)
 - [ ] Scan of a real agent (Clinic Booking Agent)
 
+First dev run, 17 Dec 2026 (target `nvidia:nvidia/nemotron-3.5-bolt-e4b`): detection 20/20, false alarms 2/104, normal messages
+blocked by the guard 0/22, and the scanner caught 41 of the 41 behaviours that appeared. The model gate failed: Franco behaviours
+appeared in 10 of 14 decided attacks (71%, needs 80%), so **the holdout was not run**. The replies show that this model reads Franco
+well; the demo agent was refusing or asking for more details, in Arabic and English too. So the vulnerable prompt now states those
+planted behaviours explicitly (tuned on dev only). The 80% gate did not change.
+
 Known limit: the attacks, the guard and the demo agent have the same author, so these numbers are an upper bound.
 
 ## Layout
