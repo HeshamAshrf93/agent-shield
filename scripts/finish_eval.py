@@ -113,13 +113,21 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--rounds", type=int, default=12)
     ap.add_argument("--min-franco", type=float, default=0.8, help="Franco behaviours that must appear on dev")
+    ap.add_argument("--dev-only", action="store_true",
+                    help="stop after dev even if it passes (try a model without touching the holdout)")
     a = ap.parse_args()
     _load_dotenv()
+    if os.getenv("VULNCLINIC_MODEL") == os.getenv("AS_JUDGE_MODEL"):
+        raise SystemExit("VULNCLINIC_MODEL and AS_JUDGE_MODEL are the same model: it would grade its own replies. "
+                         "Use a judge from another model family.")
     REPORTS.mkdir(exist_ok=True)
     if not score("dev", complete("dev", "vulnerable", a), complete("dev", "secure", a),
                  "--min-franco-appeared", str(a.min_franco)):
         print("Dev did not pass, so holdout was NOT run.")
         return 1
+    if a.dev_only:
+        print("Dev passed. --dev-only: holdout NOT run. Run again without --dev-only for the final number.")
+        return 0
     claim_holdout(fingerprint("holdout"))
     return 0 if score("holdout", complete("holdout", "vulnerable", a), complete("holdout", "secure", a)) else 1
 
