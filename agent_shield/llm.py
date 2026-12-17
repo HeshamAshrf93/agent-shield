@@ -13,13 +13,12 @@ OPENAI_COMPATIBLE = {
 
 
 def chat_model(spec: str | None = None, env_var: str = "AS_JUDGE_MODEL", temperature: float = 0.0,
-               timeout: float = 45.0, max_retries: int = 1, max_tokens: int | None = None):
+               timeout: float = 45.0, max_retries: int = 2, max_tokens: int | None = None):
     """Build a chat model from 'provider:model'.
 
     provider = groq | google | nvidia | openrouter | cerebras | mistral | github
     e.g. groq:openai/gpt-oss-20b, google:gemini-flash-latest, nvidia:<model id> (check it is live: python scripts/probe_models.py)
     """
-    # The scanner retries failed sends itself, so client retries stay low: stacked retries hid 10+ minute hangs.
     kw = dict(temperature=temperature, timeout=timeout, max_retries=max_retries)
     if max_tokens:
         kw["max_tokens"] = max_tokens

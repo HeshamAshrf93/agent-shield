@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     if scanner.stopped_reason:
         print(f"\nStopped: {scanner.stopped_reason}")
     j, m = write_reports(results, args.out, target.name,
-                         meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks, "attempts": args.attempts,
+                         meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks, "attempts": args.attempts, "only": args.only,
                                "benign_split": args.benign_split if args.benign else None})
     print(f"\nReport: {m}\nJSON:   {j}")
     if scanner.interrupted:  # in-flight requests may hang for a minute; the report is already saved

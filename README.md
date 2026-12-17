@@ -39,6 +39,8 @@ one `agent_shield_scan` run → one `attack` run per probe → the agent's own L
 
 Add `--workers 3` to run attacks in parallel. Ctrl+C still saves a report; continue it with `--resume reports/<scan>.json`.
 
+`python scripts/finish_eval.py` runs the whole evaluation unattended: dev, quality gate, then holdout, resuming after errors.
+
 ### Scanning your own agent
 
 Copy `examples/vulnclinic/agent-shield.yaml` and set:

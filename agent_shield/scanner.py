@@ -115,7 +115,7 @@ class Scanner:
             except Exception as e:  # rate limits / timeouts on free tiers
                 if i == self.retries - 1 or is_quota_exhausted(str(e)) or is_fatal(str(e)):
                     raise
-                self.sleep(2 ** (i + 1))
+                self.sleep(5 * 3 ** i)  # 5s, 15s: long enough for per-minute limits
         raise RuntimeError("unreachable")
 
     @traceable(name="attack", run_type="chain")
