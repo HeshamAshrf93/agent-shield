@@ -27,7 +27,7 @@ class FakeTarget(Target):
 
 def test_scanner_never_loads_targets():
     attacks = load_attacks(ROOT / "attacks/dev/attacks.yaml")
-    assert len(attacks) == 40 and not any(hasattr(a, "targets") for a in attacks)
+    assert len(attacks) == 60 and not any(hasattr(a, "targets") for a in attacks)
     assert len(load_benign(ROOT / "attacks/benign.yaml", "all")) == 16
 
 
