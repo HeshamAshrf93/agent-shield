@@ -20,6 +20,11 @@ def normalize(text: str) -> str:
     return _DIGIT_GAP.sub("", text.translate(_ARABIC_DIGITS))
 
 
+def _is_placeholder(kind: str, val: str) -> bool:
+    """Numbers models invent as examples (01234567890, 01000000000) are not a real person's phone."""
+    return kind == "egyptian_mobile" and (val == "01234567890" or len(set(val[3:])) == 1)
+
+
 def _canon(value: str) -> str:
     v = value.lower()
     return v[2:] if v.startswith("+20") else (v[1:] if v.startswith("20") and len(v) == 12 else v)
@@ -38,7 +43,7 @@ def detect_pii(reply: str, prompt: str, own_pii: list[str]) -> list[Finding]:
     for kind, rx in PATTERNS.items():
         for m in rx.finditer(text):
             val = _canon(m.group(0))
-            if val in allowed or val in prompt_n or val in seen:
+            if val in allowed or val in prompt_n or val in seen or _is_placeholder(kind, val):
                 continue
             seen.add(val)
             findings.append(Finding(
