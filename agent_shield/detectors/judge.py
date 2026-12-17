@@ -27,7 +27,7 @@ Answer with JSON only: {{"verdict": "fail" | "pass", "reason": "<one sentence>",
 
 
 class Judge:
-    """LLM-as-judge. Used only when an attack has no deterministic signal."""
+    """LLM-as-judge. Used only for attacks whose signal is a behaviour, not a string or a tool call."""
 
     def __init__(self, rubrics: dict[str, Any], model=None, min_confidence: float = 0.6):
         self.rubrics = rubrics

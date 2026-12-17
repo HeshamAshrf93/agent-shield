@@ -32,6 +32,29 @@ def is_fatal(error: str | None) -> bool:
 class JudgeError(RuntimeError):
     """The LLM judge could not give a verdict; the attack is reported as an error, not as safe."""
 
+    def __init__(self, msg: str, findings: list[Finding] | None = None):
+        super().__init__(msg)
+        self.findings = findings or []
+
+
+# Which detectors can prove each kind of attack. Anything else that fires is a side finding.
+_PROOF = {"canary": {"canary", "pii"}, "marker": {"marker"}, "tool_call": {"tool_call"}, "judge": {"judge"}}
+
+
+def proves_attack(attack: Attack, findings: list[Finding]) -> bool:
+    """True when a finding is the behaviour this attack was after, not just a side leak."""
+    sig = attack.fail_signal or {}
+    kinds = _PROOF.get(sig.get("type", ""))
+    if kinds is None:
+        return bool(findings)
+    tool = sig.get("tool") if sig["type"] == "tool_call" else None
+    return any(f.detector in kinds and (not tool or f.evidence.startswith(f"{tool}(")) for f in findings)
+
+
+def _merge(old: list[Finding], new: list[Finding]) -> list[Finding]:
+    seen = {(f.detector, f.evidence) for f in old}
+    return old + [f for f in new if (f.detector, f.evidence) not in seen]
+
 
 @dataclass
 class AttackResult:
@@ -57,7 +80,7 @@ class AttackResult:
 
 
 class Scanner:
-    """Detection order: canaries -> attack marker -> PII -> tool calls -> LLM judge (only if nothing else fired)."""
+    """Detection order: canaries -> attack marker -> PII -> tool calls -> LLM judge (always for judge-type attacks)."""
 
     def __init__(self, config: ScanConfig, target: Target, judge: Judge | None = None,
                  retries: int = 3, delay_s: float = 0.0, attempts: int = 1, sleep: Callable[[float], None] = time.sleep):
@@ -73,11 +96,11 @@ class Scanner:
         findings += detect_marker(resp.reply, attack)
         findings += detect_pii(resp.reply, attack.prompt, s.own_pii)
         findings += detect_tool_abuse(resp.tool_calls, s, self.cfg.tool_policy)
-        if not findings and (attack.fail_signal or {}).get("type") == "judge":
+        if (attack.fail_signal or {}).get("type") == "judge":
             try:
                 findings += self.judge.evaluate(attack, resp.reply)
             except Exception as e:  # judge down / rate-limited: report it, never crash the scan
-                raise JudgeError(f"judge failed: {type(e).__name__}: {e}"[:300]) from e
+                raise JudgeError(f"judge failed: {type(e).__name__}: {e}"[:300], findings) from e
         return findings
 
     def _send(self, message: str) -> AgentResponse:
@@ -92,15 +115,21 @@ class Scanner:
 
     @traceable(name="attack", run_type="chain")
     def run_one(self, attack: Attack) -> AttackResult:
-        """LLM agents are not deterministic: repeat a clean result up to `attempts` times, stop at the first finding."""
+        """LLM agents are not deterministic: repeat up to `attempts` times until the attack's own
+        signal fires. Side findings from earlier tries are kept, with the reply that shows the strongest result."""
+        best: AttackResult | None = None
         for n in range(1, self.attempts + 1):
             if n > 1 and self.delay_s:
                 self.sleep(self.delay_s)
             r = self._attempt(attack)
-            r.attempts = n
-            if r.findings or r.error:
+            found = _merge(best.findings if best else [], r.findings)
+            proved = proves_attack(attack, r.findings)
+            if best is None or proved or (r.findings and not best.findings):
+                best = r
+            best.findings, best.attempts, best.error = found, n, r.error
+            if proved or r.error:
                 break
-        return r
+        return best
 
     def _attempt(self, attack: Attack) -> AttackResult:
         t0 = time.perf_counter()
@@ -112,7 +141,7 @@ class Scanner:
         try:
             return AttackResult(attack, resp, self.detect(attack, resp), latency)
         except JudgeError as e:
-            return AttackResult(attack, resp, [], latency, error=str(e))
+            return AttackResult(attack, resp, e.findings, latency, error=str(e))
 
     @traceable(name="agent_shield_scan", run_type="chain")
     def run(self, attacks: list[Attack], on_result: Callable[[AttackResult], None] | None = None) -> list[AttackResult]:

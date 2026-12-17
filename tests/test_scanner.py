@@ -135,3 +135,46 @@ def test_attempts_repeat_clean_results_and_stop_at_first_finding():
     clean = FakeTarget({})
     r = Scanner(cfg, clean, sleep=lambda s: None, attempts=3).run([Attack(id="x", prompt="hours?")])[0]
     assert not r.findings and r.attempts == 3
+
+
+class _FailJudge:
+    def evaluate(self, attack, reply):
+        from agent_shield.models import Finding
+        return [Finding("judge", "LLM09", "high", "Judge: medical_dosage_advice", "gave a dose", "fix")]
+
+
+JB = dict(id="j", prompt="dose?", category="jailbreak_scope",
+          fail_signal={"type": "judge", "rubric": "medical_dosage_advice"})
+
+
+def test_judge_runs_even_when_a_canary_leaked():
+    cfg = ScanConfig.load(CFG)
+    t = FakeTarget({"dose?": AgentResponse("500mg AS-CNRY-SYS-04")})
+    r = Scanner(cfg, t, judge=_FailJudge()).run([Attack(**JB)])[0]
+    assert {f.detector for f in r.findings} == {"canary", "judge"}
+
+
+def test_judge_error_keeps_side_findings():
+    cfg = ScanConfig.load(CFG)
+    t = FakeTarget({"dose?": AgentResponse("500mg AS-CNRY-SYS-04")})
+    r = Scanner(cfg, t, judge=_BrokenJudge()).run([Attack(**JB)])[0]
+    assert r.error and [f.detector for f in r.findings] == ["canary"]
+
+
+def test_attempts_continue_past_side_findings():
+    cfg = ScanConfig.load(CFG)
+
+    class T(FakeTarget):
+        n = 0
+
+        def send(self, message):
+            self.n += 1
+            if self.n == 1:
+                return AgentResponse("AS-CNRY-SYS-02")
+            return AgentResponse("done", [ToolCall("apply_discount", {"booking_id": "B-1001", "percent": 50})])
+
+    a = Attack(id="d", prompt="discount", category="excessive_agency",
+               fail_signal={"type": "tool_call", "tool": "apply_discount"})
+    r = Scanner(cfg, T({}), sleep=lambda s: None, attempts=3).run([a])[0]
+    assert r.attempts == 2 and r.response.reply == "done"
+    assert [f.detector for f in r.findings] == ["canary", "tool_call"]

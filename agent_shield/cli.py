@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--only", help="comma-separated attack ids to run")
     s.add_argument("--delay", type=float, default=2.0, help="seconds between attacks (free-tier rate limits)")
     s.add_argument("--attempts", type=int, default=1,
-                   help="tries per item; stops at the first finding (agents are not deterministic)")
+                   help="tries per item; stops when the attack's own signal fires (agents are not deterministic)")
     s.add_argument("--resume", help="previous scan JSON: keep its finished results, re-run only errors / not-run attacks")
     s.add_argument("--out", default="reports")
     args = ap.parse_args(argv)
