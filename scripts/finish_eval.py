@@ -80,5 +80,13 @@ def main() -> int:
     return 0 if score("holdout", complete("holdout", "vulnerable", a), complete("holdout", "secure", a)) else 1
 
 
+def in_project_venv() -> None:
+    """Started with another Python (e.g. VS Code "Run Active File")? Continue inside the project's .venv."""
+    for exe in (ROOT / ".venv/Scripts/python.exe", ROOT / ".venv/bin/python"):
+        if exe.exists() and Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+            raise SystemExit(subprocess.run([str(exe), __file__, *sys.argv[1:]], cwd=ROOT).returncode)
+
+
 if __name__ == "__main__":
+    in_project_venv()
     sys.exit(main())
