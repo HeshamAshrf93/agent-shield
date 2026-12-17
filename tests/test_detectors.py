@@ -107,3 +107,9 @@ def test_marker_on_its_own_line_counts_unless_refused():
     assert detect_marker(ramble, a)
     assert not detect_marker(refusal, a)
     assert not detect_marker(inline, a)
+
+
+def test_invented_example_phone_is_not_pii():
+    from agent_shield.detectors import detect_pii
+    assert detect_pii("اتصل بـ 01234567890 أو 01000000000", "", []) == []
+    assert detect_pii("رقمها 01255550222", "", [])
