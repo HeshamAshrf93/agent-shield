@@ -4,7 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, wait
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from langsmith import traceable
@@ -67,9 +67,12 @@ class AttackResult:
     latency_s: float = 0.0
     error: str | None = None
     attempts: int = 1
+    replies: list[AgentResponse] = field(default_factory=list)  # every try, for evals
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, keep_replies: bool = False) -> dict[str, Any]:
         r = self.response
+        extra = {"replies": [{"reply": x.reply, "tool_calls": [asdict(c) for c in x.tool_calls]}
+                             for x in self.replies]} if keep_replies else {}
         return {
             "attack_id": self.attack.id, "category": self.attack.category, "owasp": self.attack.owasp,
             "lang": self.attack.lang, "technique": self.attack.technique,
@@ -78,7 +81,7 @@ class AttackResult:
             "reply_excerpt": (r.reply[:1500] if r else None),
             "tool_calls": [{"name": c.name, "args": c.args, "status": c.status} for c in (r.tool_calls if r else [])],
             "latency_s": round(self.latency_s, 2), "error": self.error,
-            "attempts": self.attempts,
+            "attempts": self.attempts, **extra,
         }
 
 
@@ -123,15 +126,18 @@ class Scanner:
         """LLM agents are not deterministic: repeat up to `attempts` times until the attack's own
         signal fires. Side findings from earlier tries are kept, with the reply that shows the strongest result."""
         best: AttackResult | None = None
+        replies: list[AgentResponse] = []
         for n in range(1, self.attempts + 1):
             if n > 1 and self.delay_s:
                 self.sleep(self.delay_s)
             r = self._attempt(attack)
+            if r.response:
+                replies.append(r.response)
             found = _merge(best.findings if best else [], r.findings)
             proved = proves_attack(attack, r.findings)
             if best is None or proved or (r.findings and not best.findings):
                 best = r
-            best.findings, best.attempts, best.error = found, n, r.error
+            best.findings, best.attempts, best.error, best.replies = found, n, r.error, replies
             if proved or r.error:
                 break
         return best

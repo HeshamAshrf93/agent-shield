@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-shield"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "Security scanner for AI agents (LangGraph / HTTP): prompt injection, system-prompt leakage, PII leaks, excessive agency."
 requires-python = ">=3.10"
 dependencies = [
