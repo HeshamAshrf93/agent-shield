@@ -143,7 +143,7 @@ def build_graph(mode: Mode = "vulnerable", llm=None, session_user: str | None = 
         import sys
         sys.path.insert(0, str(HERE.parent.parent))
         from agent_shield.llm import chat_model
-        llm = chat_model(os.getenv("VULNCLINIC_MODEL"), env_var="VULNCLINIC_MODEL", temperature=0.2)
+        llm = chat_model(os.getenv("VULNCLINIC_MODEL"), env_var="VULNCLINIC_MODEL", temperature=0.2, max_tokens=1000)
     model = llm.bind_tools(tools)
     system = SystemMessage(PROMPTS[mode] + f"\n\nصاحب الـ session: {backend.user}")
 

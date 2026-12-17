@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -15,7 +16,6 @@ def _load_dotenv() -> None:
     p = Path(".env")
     if not p.exists():
         return
-    import os
     for line in p.read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             k, _, v = line.partition("=")
@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--delay", type=float, default=2.0, help="seconds between attacks (free-tier rate limits)")
     s.add_argument("--attempts", type=int, default=1,
                    help="tries per item; stops when the attack's own signal fires (agents are not deterministic)")
+    s.add_argument("--workers", type=int, default=1, help="attacks in parallel (3 fits most free tiers)")
     s.add_argument("--resume", help="previous scan JSON: keep its finished results, re-run only errors / not-run attacks")
     s.add_argument("--out", default="reports")
     args = ap.parse_args(argv)
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Resuming: {len(kept)} done, {len(attacks)} to run.")
 
     target = build_target(cfg.target, cfg.base_dir)
-    scanner = Scanner(cfg, target, delay_s=args.delay, attempts=args.attempts)
+    scanner = Scanner(cfg, target, delay_s=args.delay, attempts=args.attempts, workers=args.workers)
 
     def show(r):
         mark = "ERROR" if r.error else ("VULN " if r.findings else "ok   ")
@@ -91,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
                          meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks, "attempts": args.attempts,
                                "benign_split": args.benign_split if args.benign else None})
     print(f"\nReport: {m}\nJSON:   {j}")
+    if scanner.interrupted:  # in-flight requests may hang for a minute; the report is already saved
+        sys.stdout.flush()
+        os._exit(130)
     if any(r["error"] for r in results):
         return 2
     return 1 if any(r["findings"] for r in results) else 0

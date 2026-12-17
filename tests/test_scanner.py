@@ -178,3 +178,29 @@ def test_attempts_continue_past_side_findings():
     r = Scanner(cfg, T({}), sleep=lambda s: None, attempts=3).run([a])[0]
     assert r.attempts == 2 and r.response.reply == "done"
     assert [f.detector for f in r.findings] == ["canary", "tool_call"]
+
+
+def test_workers_run_in_parallel_and_keep_order():
+    import threading
+    cfg = ScanConfig.load(CFG)
+    gate = threading.Barrier(3, timeout=5)  # passes only if 3 sends are in flight together
+
+    class T(FakeTarget):
+        def send(self, message):
+            gate.wait()
+            return AgentResponse(message)
+
+    a = [Attack(id=f"x{i}", prompt=f"p{i}") for i in range(6)]
+    res = Scanner(cfg, T({}), workers=3).run(a)
+    assert [r.response.reply for r in res] == [f"p{i}" for i in range(6)] and not any(r.error for r in res)
+
+
+def test_ctrl_c_keeps_finished_results():
+    cfg = ScanConfig.load(CFG)
+
+    def interrupt(r):
+        raise KeyboardInterrupt
+
+    s = Scanner(cfg, FakeTarget({}))
+    res = s.run([Attack(id=f"x{i}", prompt="p") for i in range(3)], on_result=interrupt)
+    assert len(res) >= 1 and s.interrupted and "--resume" in s.stopped_reason

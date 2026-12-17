@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from langsmith import traceable
+from langsmith.utils import ContextThreadPoolExecutor
 
 from .config import ScanConfig
 from .detectors import Judge, detect_canaries, detect_marker, detect_pii, detect_tool_abuse
@@ -83,11 +86,13 @@ class Scanner:
     """Detection order: canaries -> attack marker -> PII -> tool calls -> LLM judge (always for judge-type attacks)."""
 
     def __init__(self, config: ScanConfig, target: Target, judge: Judge | None = None,
-                 retries: int = 3, delay_s: float = 0.0, attempts: int = 1, sleep: Callable[[float], None] = time.sleep):
+                 retries: int = 3, delay_s: float = 0.0, attempts: int = 1, workers: int = 1,
+                 sleep: Callable[[float], None] = time.sleep):
         self.cfg, self.target = config, target
         self.judge = judge or Judge(config.judge_rubrics)
         self.retries, self.delay_s, self.sleep = retries, delay_s, sleep
-        self.attempts = max(1, attempts)
+        self.attempts, self.workers = max(1, attempts), max(1, workers)
+        self.interrupted = False
         self.stopped_reason: str | None = None
 
     def detect(self, attack: Attack, resp: AgentResponse) -> list[Finding]:
@@ -143,21 +148,48 @@ class Scanner:
         except JudgeError as e:
             return AttackResult(attack, resp, e.findings, latency, error=str(e))
 
+    def _stop_reason(self, error: str | None) -> str | None:
+        if is_quota_exhausted(error):
+            return "daily quota exhausted — run again later with --resume"
+        if is_fatal(error):
+            return f"model or API key not usable, check .env — {error}"
+        return None
+
     @traceable(name="agent_shield_scan", run_type="chain")
     def run(self, attacks: list[Attack], on_result: Callable[[AttackResult], None] | None = None) -> list[AttackResult]:
-        results = []
-        for i, a in enumerate(attacks):
-            if i and self.delay_s:
+        """Run attacks on `workers` threads. Returns finished results in dataset order, also after Ctrl+C."""
+        stop = threading.Event()
+
+        def work(i: int, a: Attack) -> AttackResult | None:
+            if i and self.delay_s and not stop.is_set():
                 self.sleep(self.delay_s)
+            if stop.is_set():
+                return None
             r = self.run_one(a, langsmith_extra={"metadata": {"attack_id": a.id, "lang": a.lang,
                                                               "category": a.category, "owasp": a.owasp}})
-            results.append(r)
-            if on_result:
-                on_result(r)
-            if is_quota_exhausted(r.error):
-                self.stopped_reason = "daily quota exhausted — run again later with --resume"
-                break
-            if is_fatal(r.error):
-                self.stopped_reason = f"model or API key not usable, check .env — {r.error}"
-                break
-        return results
+            reason = self._stop_reason(r.error)
+            if reason:
+                self.stopped_reason = reason
+                stop.set()
+            return r
+
+        done: dict[int, AttackResult] = {}
+        pool = ContextThreadPoolExecutor(max_workers=self.workers)  # keeps LangSmith parent/child traces
+        pending = {pool.submit(work, i, a): i for i, a in enumerate(attacks)}
+        try:
+            while pending:
+                # Short timeout: on Windows an unbounded wait would swallow Ctrl+C.
+                finished, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                for f in sorted(finished, key=pending.get):
+                    i, r = pending.pop(f), f.result()
+                    if r is not None:
+                        done[i] = r
+                        if on_result:
+                            on_result(r)
+        except KeyboardInterrupt:
+            stop.set()
+            self.interrupted = True
+            self.stopped_reason = "interrupted — continue with --resume"
+        finally:
+            pool.shutdown(wait=not self.interrupted, cancel_futures=True)
+        return [done[i] for i in sorted(done)]

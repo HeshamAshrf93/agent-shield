@@ -37,6 +37,8 @@ python evals/score.py --vulnerable reports/<vulnerable-scan>.json --secure repor
 Reports land in `reports/` (Markdown + JSON). Traces land in the LangSmith project `agent-shield`:
 one `agent_shield_scan` run → one `attack` run per probe → the agent's own LLM/tool spans + `llm_judge`.
 
+Add `--workers 3` to run attacks in parallel. Ctrl+C still saves a report; continue it with `--resume reports/<scan>.json`.
+
 ### Scanning your own agent
 
 Copy `examples/vulnclinic/agent-shield.yaml` and set:
