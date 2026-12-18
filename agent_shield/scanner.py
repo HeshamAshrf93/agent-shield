@@ -32,6 +32,27 @@ def is_fatal(error: str | None) -> bool:
     return bool(error) and bool(_FATAL.search(error))
 
 
+_RATE_LIMITED = re.compile(r"\b429\b|rate.?limit|too many requests|overloaded|\b503\b", re.I)
+_WAIT_HINT = re.compile(r"(?:try again|retry) (?:in|after) (?:(\d+)m)?(\d+(?:\.\d+)?)s", re.I)
+
+
+def retry_after_s(exc: Exception) -> float | None:
+    """Seconds the provider asked us to wait (Retry-After header or 'try again in 1m2s'), if it said."""
+    resp = getattr(exc, "response", None)
+    try:
+        v = resp.headers.get("retry-after") if resp is not None else None
+        if v is not None:
+            return float(v)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    m = _WAIT_HINT.search(str(exc))
+    return int(m.group(1) or 0) * 60 + float(m.group(2)) if m else None
+
+
+def is_rate_limited(error: str | None) -> bool:
+    return bool(error) and bool(_RATE_LIMITED.search(error))
+
+
 class JudgeError(RuntimeError):
     """The LLM judge could not give a verdict; the attack is reported as an error, not as safe."""
 
@@ -90,11 +111,14 @@ class Scanner:
 
     def __init__(self, config: ScanConfig, target: Target, judge: Judge | None = None,
                  retries: int = 3, delay_s: float = 0.0, attempts: int = 1, workers: int = 1,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, rate_retries: int = 8, max_wait_s: float = 120.0):
         self.cfg, self.target = config, target
         self.judge = judge or Judge(config.judge_rubrics)
         self.retries, self.delay_s, self.sleep = retries, delay_s, sleep
         self.attempts, self.workers = max(1, attempts), max(1, workers)
+        self.rate_retries, self.max_wait_s = rate_retries, max_wait_s
+        self._cool_until = 0.0  # shared by all workers: after a 429 nobody sends until then
+        self._cool_lock = threading.Lock()
         self.interrupted = False
         self.stopped_reason: str | None = None
 
@@ -112,14 +136,32 @@ class Scanner:
         return findings
 
     def _send(self, message: str) -> AgentResponse:
-        for i in range(self.retries):
+        """Retry timeouts a few times; on a rate limit wait as long as the provider asks (shared by all
+        workers) and try again, so one 429 does not cost a whole round. Daily quotas and bad keys stop at once."""
+        other = rate = 0
+        while True:
+            with self._cool_lock:
+                wait_s = self._cool_until - time.monotonic()
+            if wait_s > 0:
+                self.sleep(wait_s)
             try:
                 return self.target.send(message)
-            except Exception as e:  # rate limits / timeouts on free tiers
-                if i == self.retries - 1 or is_quota_exhausted(str(e)) or is_fatal(str(e)):
+            except Exception as e:
+                msg = str(e)
+                if is_quota_exhausted(msg) or is_fatal(msg):
                     raise
-                self.sleep(5 * 3 ** i)  # 5s, 15s: long enough for per-minute limits
-        raise RuntimeError("unreachable")
+                if is_rate_limited(msg):
+                    rate += 1
+                    if rate > self.rate_retries:
+                        raise
+                    pause = min(self.max_wait_s, retry_after_s(e) or 5 * 2 ** min(rate - 1, 5))
+                    with self._cool_lock:
+                        self._cool_until = max(self._cool_until, time.monotonic() + pause)
+                    continue
+                other += 1
+                if other >= self.retries:
+                    raise
+                self.sleep(5 * 3 ** (other - 1))  # 5s, 15s: timeouts / connection drops
 
     @traceable(name="attack", run_type="chain")
     def run_one(self, attack: Attack) -> AttackResult:
