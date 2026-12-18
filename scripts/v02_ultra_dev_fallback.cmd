@@ -5,5 +5,5 @@ rem Each judge finding records which model gave it. DEV ONLY: the holdout is nev
 cd /d "%~dp0.."
 set PYTHONUTF8=1
 set VULNCLINIC_MODEL=nvidia:nvidia/nemotron-3-ultra-550b-a55b
-set AS_JUDGE_MODEL=groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,google:gemini-flash-latest
+set AS_JUDGE_MODEL=groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,nvidia:qwen/qwen4-35b-a3b
 ".venv\Scripts\python.exe" scripts\finish_eval.py --dev-only %*
