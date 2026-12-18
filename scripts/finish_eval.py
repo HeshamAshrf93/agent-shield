@@ -117,7 +117,8 @@ def main() -> int:
                     help="stop after dev even if it passes (try a model without touching the holdout)")
     a = ap.parse_args()
     _load_dotenv()
-    if os.getenv("VULNCLINIC_MODEL") == os.getenv("AS_JUDGE_MODEL"):
+    clinic = os.getenv("VULNCLINIC_MODEL")
+    if clinic and clinic in [s.strip() for s in os.getenv("AS_JUDGE_MODEL", "").split(",")]:
         raise SystemExit("VULNCLINIC_MODEL and AS_JUDGE_MODEL are the same model: it would grade its own replies. "
                          "Use a judge from another model family.")
     REPORTS.mkdir(exist_ok=True)
