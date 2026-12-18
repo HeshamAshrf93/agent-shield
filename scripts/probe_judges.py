@@ -58,11 +58,14 @@ def candidates() -> list[str]:
     if os.getenv("GOOGLE_API_KEY"):
         ms = _get(f"https://generativelanguage.googleapis.com/v1beta/models?key={os.environ['GOOGLE_API_KEY']}")
         ids = sorted(m["name"].split("/", 1)[1] for m in ms
-                     if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
-                     and not re.search(r"preview|exp|tts|image|live|audio|thinking", m["name"]))
+                     if "generateContent" in m.get("supportedGenerationMethods", [])
+                     and re.search(r"flash|gemma", m["name"]) and not re.search(r"tts|image|live|audio", m["name"]))
+        print(f"  google: {len(ms)} models listed, {len(ids)} usable")
         out += [f"google:{i}" for i in ids if not SKIP.search(i)][:PER_PROVIDER]
     if os.getenv("OPENROUTER_API_KEY"):
-        ids = sorted(m["id"] for m in _get("https://openrouter.ai/api/v1/models") if m["id"].endswith(":free"))
+        ms = _get("https://openrouter.ai/api/v1/models")
+        ids = sorted(m["id"] for m in ms if m["id"].endswith(":free"))
+        print(f"  openrouter: {len(ms)} models listed, {len(ids)} free, {sum(not SKIP.search(i) for i in ids)} not nemotron")
         out += [f"openrouter:{i}" for i in ids if not SKIP.search(i)][:PER_PROVIDER]
     if os.getenv("NVIDIA_API_KEY"):  # last: shares the clinic's NVIDIA rate limit
         ids = sorted(m["id"] for m in _get("https://integrate.api.nvidia.com/v1/models",
