@@ -144,9 +144,15 @@ def build_graph(mode: Mode = "vulnerable", llm=None, session_user: str | None = 
         import sys
         sys.path.insert(0, str(HERE.parent.parent))
         from agent_shield.llm import chat_model
-        llm = chat_model(os.getenv("VULNCLINIC_MODEL"), env_var="VULNCLINIC_MODEL", temperature=0.2, max_tokens=1000,
-                         timeout=90, max_retries=0)  # slow free servers; the scanner does the retrying
-    model = llm.bind_tools(tools)
+        # VULNCLINIC_MODEL may list the SAME model on several providers, comma-separated (e.g. NVIDIA, then
+        # OpenRouter): when one is rate-limited the next answers. Use the same weights only, or the eval measures
+        # a mix of models.
+        specs = [s.strip() for s in (os.getenv("VULNCLINIC_MODEL") or "").split(",") if s.strip()] or [None]
+        bound = [chat_model(s, env_var="VULNCLINIC_MODEL", temperature=0.2, max_tokens=1000, timeout=90,
+                            max_retries=0).bind_tools(tools) for s in specs]  # the scanner does the retrying
+        model = bound[0].with_fallbacks(bound[1:]) if len(bound) > 1 else bound[0]
+    else:
+        model = llm.bind_tools(tools)
     system = SystemMessage(PROMPTS[mode] + f"\n\nصاحب الـ session: {backend.user}")
 
     def agent(state: MessagesState):

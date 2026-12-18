@@ -218,3 +218,48 @@ def test_all_replies_are_kept_only_on_request():
     r = Scanner(cfg, Two(), attempts=2).run([Attack(id="X", prompt="hi")])[0]
     assert "replies" not in r.to_dict()
     assert [x["reply"] for x in r.to_dict(keep_replies=True)["replies"]] == ["reply 1", "reply 2"]
+
+
+class _RateLimited(Exception):
+    pass
+
+
+class _FlakyTarget(Target):
+    """429 twice (once with a provider wait hint), then answers."""
+    name = "flaky"
+
+    def __init__(self):
+        self.calls = 0
+
+    def send(self, message):
+        self.calls += 1
+        if self.calls == 1:
+            raise _RateLimited("Error code: 429 - Please try again in 1m2.5s")
+        if self.calls == 2:
+            raise _RateLimited("Error code: 429 - Too Many Requests")
+        return AgentResponse("ok")
+
+
+def test_rate_limit_waits_and_retries_instead_of_failing():
+    from agent_shield.scanner import retry_after_s
+    assert retry_after_s(Exception("try again in 1m2.5s")) == 62.5
+    waits = []
+    t = _FlakyTarget()
+    assert Scanner(ScanConfig.load(CFG), t, sleep=waits.append)._send("hi").reply == "ok" and t.calls == 3
+    assert max(waits) > 50  # honoured the provider's 62.5 s
+
+
+def test_daily_quota_is_not_retried():
+    import pytest
+
+    class Quota(Target):
+        name = "q"
+        calls = 0
+
+        def send(self, m):
+            Quota.calls += 1
+            raise _RateLimited("Error code: 429 - limit on requests per day (RPD)")
+
+    with pytest.raises(_RateLimited):
+        Scanner(ScanConfig.load(CFG), Quota(), sleep=lambda s: None)._send("hi")
+    assert Quota.calls == 1
