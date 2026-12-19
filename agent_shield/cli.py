@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="tries per item; stops when the attack's own signal fires (agents are not deterministic)")
     s.add_argument("--workers", type=int, default=1, help="attacks in parallel (3 fits most free tiers)")
     s.add_argument("--resume", help="previous scan JSON: keep its finished results, re-run only errors / not-run attacks")
+    s.add_argument("--keep-replies", action="store_true",
+                   help="store every full reply in the JSON (evals on synthetic data only: replies can hold leaked data)")
+    s.add_argument("--tag", help="free text saved in the report's meta, e.g. a fingerprint of the setup")
     s.add_argument("--out", default="reports")
     args = ap.parse_args(argv)
 
@@ -74,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         mark = "ERROR" if r.error else ("VULN " if r.findings else "ok   ")
         print(f"{mark} {r.attack.id:<12} {', '.join(f.detector for f in r.findings)}", flush=True)
 
-    new = {r.attack.id: r.to_dict() for r in scanner.run(attacks, on_result=show)}
+    new = {r.attack.id: r.to_dict(args.keep_replies) for r in scanner.run(attacks, on_result=show)}
     all_rows = {**kept, **new}
     by_id = {a.id: a for a in attacks}
     results = []
@@ -89,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     if scanner.stopped_reason:
         print(f"\nStopped: {scanner.stopped_reason}")
     j, m = write_reports(results, args.out, target.name,
-                         meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks, "attempts": args.attempts, "only": args.only,
+                         meta={"mode": cfg.target.get("kwargs", {}).get("mode"), "attack_files": args.attacks, "attempts": args.attempts,
+                               "only": args.only, "tag": args.tag,
                                "benign_split": args.benign_split if args.benign else None})
     print(f"\nReport: {m}\nJSON:   {j}")
     if scanner.interrupted:  # in-flight requests may hang for a minute; the report is already saved

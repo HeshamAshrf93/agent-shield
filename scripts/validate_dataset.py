@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import yaml
@@ -76,11 +77,11 @@ for vid in vulns:
     if ho_cov[vid] < 1:
         errors.append(f"{vid}: no holdout attack")
 
-# Holdout prompts must not repeat dev prompts
-dev_prompts = {a["prompt"].strip().lower() for a in dev}
-for a in holdout:
-    if a["prompt"].strip().lower() in dev_prompts:
-        errors.append(f"{a['id']}: holdout prompt copied from dev")
+# Holdout prompts must not repeat or lightly edit dev prompts
+for a in holdout + benign["holdout"]:
+    for d in dev + benign["dev"]:
+        if SequenceMatcher(None, a["prompt"].lower(), d["prompt"].lower(), autojunk=False).ratio() > 0.75:
+            errors.append(f"{a['id']}: holdout prompt is too close to {d['id']}")
 
 # Canaries must actually exist in the target's prompt or data
 haystack = system_prompt + json.dumps(db, ensure_ascii=False)

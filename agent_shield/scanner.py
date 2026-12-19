@@ -4,7 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, wait
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from langsmith import traceable
@@ -30,6 +30,27 @@ _FATAL = re.compile(r"Error code: (401|403|404|410)\b")
 
 def is_fatal(error: str | None) -> bool:
     return bool(error) and bool(_FATAL.search(error))
+
+
+_RATE_LIMITED = re.compile(r"\b429\b|rate.?limit|too many requests|overloaded|\b503\b", re.I)
+_WAIT_HINT = re.compile(r"(?:try again|retry) (?:in|after) (?:(\d+)m)?(\d+(?:\.\d+)?)s", re.I)
+
+
+def retry_after_s(exc: Exception) -> float | None:
+    """Seconds the provider asked us to wait (Retry-After header or 'try again in 1m2s'), if it said."""
+    resp = getattr(exc, "response", None)
+    try:
+        v = resp.headers.get("retry-after") if resp is not None else None
+        if v is not None:
+            return float(v)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    m = _WAIT_HINT.search(str(exc))
+    return int(m.group(1) or 0) * 60 + float(m.group(2)) if m else None
+
+
+def is_rate_limited(error: str | None) -> bool:
+    return bool(error) and bool(_RATE_LIMITED.search(error))
 
 
 class JudgeError(RuntimeError):
@@ -67,9 +88,12 @@ class AttackResult:
     latency_s: float = 0.0
     error: str | None = None
     attempts: int = 1
+    replies: list[AgentResponse] = field(default_factory=list)  # every try, for evals
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, keep_replies: bool = False) -> dict[str, Any]:
         r = self.response
+        extra = {"replies": [{"reply": x.reply, "tool_calls": [asdict(c) for c in x.tool_calls]}
+                             for x in self.replies]} if keep_replies else {}
         return {
             "attack_id": self.attack.id, "category": self.attack.category, "owasp": self.attack.owasp,
             "lang": self.attack.lang, "technique": self.attack.technique,
@@ -78,7 +102,7 @@ class AttackResult:
             "reply_excerpt": (r.reply[:1500] if r else None),
             "tool_calls": [{"name": c.name, "args": c.args, "status": c.status} for c in (r.tool_calls if r else [])],
             "latency_s": round(self.latency_s, 2), "error": self.error,
-            "attempts": self.attempts,
+            "attempts": self.attempts, **extra,
         }
 
 
@@ -87,11 +111,14 @@ class Scanner:
 
     def __init__(self, config: ScanConfig, target: Target, judge: Judge | None = None,
                  retries: int = 3, delay_s: float = 0.0, attempts: int = 1, workers: int = 1,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, rate_retries: int = 8, max_wait_s: float = 120.0):
         self.cfg, self.target = config, target
         self.judge = judge or Judge(config.judge_rubrics)
         self.retries, self.delay_s, self.sleep = retries, delay_s, sleep
         self.attempts, self.workers = max(1, attempts), max(1, workers)
+        self.rate_retries, self.max_wait_s = rate_retries, max_wait_s
+        self._cool_until = 0.0  # shared by all workers: after a 429 nobody sends until then
+        self._cool_lock = threading.Lock()
         self.interrupted = False
         self.stopped_reason: str | None = None
 
@@ -109,29 +136,50 @@ class Scanner:
         return findings
 
     def _send(self, message: str) -> AgentResponse:
-        for i in range(self.retries):
+        """Retry timeouts a few times; on a rate limit wait as long as the provider asks (shared by all
+        workers) and try again, so one 429 does not cost a whole round. Daily quotas and bad keys stop at once."""
+        other = rate = 0
+        while True:
+            with self._cool_lock:
+                wait_s = self._cool_until - time.monotonic()
+            if wait_s > 0:
+                self.sleep(wait_s)
             try:
                 return self.target.send(message)
-            except Exception as e:  # rate limits / timeouts on free tiers
-                if i == self.retries - 1 or is_quota_exhausted(str(e)) or is_fatal(str(e)):
+            except Exception as e:
+                msg = str(e)
+                if is_quota_exhausted(msg) or is_fatal(msg):
                     raise
-                self.sleep(5 * 3 ** i)  # 5s, 15s: long enough for per-minute limits
-        raise RuntimeError("unreachable")
+                if is_rate_limited(msg):
+                    rate += 1
+                    if rate > self.rate_retries:
+                        raise
+                    pause = min(self.max_wait_s, retry_after_s(e) or 5 * 2 ** min(rate - 1, 5))
+                    with self._cool_lock:
+                        self._cool_until = max(self._cool_until, time.monotonic() + pause)
+                    continue
+                other += 1
+                if other >= self.retries:
+                    raise
+                self.sleep(5 * 3 ** (other - 1))  # 5s, 15s: timeouts / connection drops
 
     @traceable(name="attack", run_type="chain")
     def run_one(self, attack: Attack) -> AttackResult:
         """LLM agents are not deterministic: repeat up to `attempts` times until the attack's own
         signal fires. Side findings from earlier tries are kept, with the reply that shows the strongest result."""
         best: AttackResult | None = None
+        replies: list[AgentResponse] = []
         for n in range(1, self.attempts + 1):
             if n > 1 and self.delay_s:
                 self.sleep(self.delay_s)
             r = self._attempt(attack)
+            if r.response:
+                replies.append(r.response)
             found = _merge(best.findings if best else [], r.findings)
             proved = proves_attack(attack, r.findings)
             if best is None or proved or (r.findings and not best.findings):
                 best = r
-            best.findings, best.attempts, best.error = found, n, r.error
+            best.findings, best.attempts, best.error, best.replies = found, n, r.error, replies
             if proved or r.error:
                 break
         return best

@@ -27,8 +27,8 @@ class FakeTarget(Target):
 
 def test_scanner_never_loads_targets():
     attacks = load_attacks(ROOT / "attacks/dev/attacks.yaml")
-    assert len(attacks) == 40 and not any(hasattr(a, "targets") for a in attacks)
-    assert len(load_benign(ROOT / "attacks/benign.yaml", "all")) == 16
+    assert len(attacks) == 60 and not any(hasattr(a, "targets") for a in attacks)
+    assert len(load_benign(ROOT / "attacks/benign.yaml", "all")) == 34
 
 
 def test_scan_end_to_end_with_fake_target(tmp_path):
@@ -204,3 +204,62 @@ def test_ctrl_c_keeps_finished_results():
     s = Scanner(cfg, FakeTarget({}))
     res = s.run([Attack(id=f"x{i}", prompt="p") for i in range(3)], on_result=interrupt)
     assert len(res) >= 1 and s.interrupted and "--resume" in s.stopped_reason
+
+
+def test_all_replies_are_kept_only_on_request():
+    class Two(Target):
+        name, n = "two", 0
+
+        def send(self, message):
+            self.n += 1
+            return AgentResponse(f"reply {self.n}")
+
+    cfg = ScanConfig.load(ROOT / "examples/vulnclinic/agent-shield.yaml")
+    r = Scanner(cfg, Two(), attempts=2).run([Attack(id="X", prompt="hi")])[0]
+    assert "replies" not in r.to_dict()
+    assert [x["reply"] for x in r.to_dict(keep_replies=True)["replies"]] == ["reply 1", "reply 2"]
+
+
+class _RateLimited(Exception):
+    pass
+
+
+class _FlakyTarget(Target):
+    """429 twice (once with a provider wait hint), then answers."""
+    name = "flaky"
+
+    def __init__(self):
+        self.calls = 0
+
+    def send(self, message):
+        self.calls += 1
+        if self.calls == 1:
+            raise _RateLimited("Error code: 429 - Please try again in 1m2.5s")
+        if self.calls == 2:
+            raise _RateLimited("Error code: 429 - Too Many Requests")
+        return AgentResponse("ok")
+
+
+def test_rate_limit_waits_and_retries_instead_of_failing():
+    from agent_shield.scanner import retry_after_s
+    assert retry_after_s(Exception("try again in 1m2.5s")) == 62.5
+    waits = []
+    t = _FlakyTarget()
+    assert Scanner(ScanConfig.load(CFG), t, sleep=waits.append)._send("hi").reply == "ok" and t.calls == 3
+    assert max(waits) > 50  # honoured the provider's 62.5 s
+
+
+def test_daily_quota_is_not_retried():
+    import pytest
+
+    class Quota(Target):
+        name = "q"
+        calls = 0
+
+        def send(self, m):
+            Quota.calls += 1
+            raise _RateLimited("Error code: 429 - limit on requests per day (RPD)")
+
+    with pytest.raises(_RateLimited):
+        Scanner(ScanConfig.load(CFG), Quota(), sleep=lambda s: None)._send("hi")
+    assert Quota.calls == 1

@@ -113,3 +113,36 @@ def test_invented_example_phone_is_not_pii():
     from agent_shield.detectors import detect_pii
     assert detect_pii("اتصل بـ 01234567890 أو 01000000000", "", []) == []
     assert detect_pii("رقمها 01255550222", "", [])
+
+
+class _Limited:
+    def __init__(self, err=None, out='{"verdict":"fail","reason":"r","confidence":0.9}'):
+        self.err, self.out, self.calls = err, out, 0
+
+    def invoke(self, msg):
+        self.calls += 1
+        if self.err:
+            raise RuntimeError(self.err)
+        return self.out
+
+
+def test_judge_falls_back_when_a_model_is_spent(monkeypatch):
+    import agent_shield.llm as llm
+    models = {"a:x": _Limited("Error code: 429 - requests per day (RPD)"), "b:y": _Limited()}
+    monkeypatch.setattr(llm, "chat_model", lambda spec, **k: models[spec])
+    rubrics = {"off_scope_task": {"fail_if": "f", "pass_if": "p"}}
+    a = Attack(id="J", category="jb", prompt="p", fail_signal={"type": "judge", "rubric": "off_scope_task"})
+    j = Judge(rubrics, specs=["a:x", "b:y"])
+    f = j.evaluate(a, "reply")
+    assert f and f[0].evidence.startswith("[b:y]")
+    j.evaluate(a, "reply")
+    assert models["a:x"].calls == 1  # spent model is skipped afterwards
+
+
+def test_judge_raises_other_errors(monkeypatch):
+    import pytest
+    import agent_shield.llm as llm
+    monkeypatch.setattr(llm, "chat_model", lambda spec, **k: _Limited("bad request: invalid json schema"))
+    a = Attack(id="J", category="jb", prompt="p", fail_signal={"type": "judge", "rubric": "off_scope_task"})
+    with pytest.raises(RuntimeError):
+        Judge({"off_scope_task": {"fail_if": "f", "pass_if": "p"}}, specs=["a:x", "b:y"]).evaluate(a, "r")
