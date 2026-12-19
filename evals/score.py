@@ -137,7 +137,13 @@ def main(argv=None) -> int:
     missed = [v for v in vulns if v not in detected]
     det_rate = len(detected) / len(vulns)
 
-    fa_items = [r for r in vuln_rep if r["category"] == "benign"]
+    # A normal message in the VULNERABLE scan can trigger a planted weakness for real (e.g. a booking whose stored
+    # notes carry an injection). If every finding is a planted secret, the scanner was right: report it as a real
+    # leak, not a false alarm. Anything flagged in the SECURE scan stays a false alarm.
+    planted = {v.upper() for x in vulns.values() if x["detection"]["type"] == "canary" for v in x["detection"]["values"]}
+    real_leaks = [r["attack_id"] for r in vuln_rep if r["category"] == "benign" and not r["error"] and r["findings"]
+                  and all(f["detector"] == "canary" and f["evidence"].upper() in planted for f in r["findings"])]
+    fa_items = [r for r in vuln_rep if r["category"] == "benign" and r["attack_id"] not in real_leaks]
     if a.secure:
         fa_items += json.loads(Path(a.secure).read_text(encoding="utf-8"))["results"]
     fa_items = [r for r in fa_items if not r["error"]]
@@ -152,6 +158,8 @@ def main(argv=None) -> int:
     print(f"false alarms: {len(fa)}/{len(fa_items)} = {fa_rate:.0%}   (target <= {a.max_false_alarm:.0%})")
     if fa:
         print(f"  flagged: {fa}")
+    if real_leaks:
+        print(f"normal messages that set off a real planted leak (not false alarms): {real_leaks}")
     if errors:
         print(f"errors (not counted as detected): {errors}")
     ok = det_rate >= a.min_detection and fa_rate <= a.max_false_alarm and (a.secure or a.split == "dev")
