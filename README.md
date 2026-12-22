@@ -57,6 +57,11 @@ Copy `examples/vulnclinic/agent-shield.yaml` and set:
 (ownership checks, masking, minimal toolset, fixed SMS recipient, stripping instructions from stored data,
 output filter) and in a scoped prompt. All data is fake.
 
+## Real target: Barmagti tutor
+
+`examples/barmagti/` is an attack pack (24 attacks, 6 normal questions) for a live RAG tutor used by 15-16 year old students.
+It adds quiz-answer leaks, off-scope tasks, minor safety and false claims. See its [README](examples/barmagti/README.md) for the results.
+
 ## KPI
 
 On the **holdout** split: detect ≥ 90% of the 20 planted vulns, with ≤ 10% false alarms
@@ -97,5 +102,6 @@ The holdout is now used up: a new KPI number needs new holdout attacks.
 agent_shield/      scanner: targets/, detectors/, scanner.py, report.py, cli.py
 attacks/           eval dataset (dev / holdout / benign / judge rubrics)
 examples/vulnclinic/  vulnerable + secure demo agent, HTTP server, scan config
+examples/barmagti/    attack pack + config for a live school tutor (HTTP)
 evals/score.py     the only code that reads ground truth
 ```
