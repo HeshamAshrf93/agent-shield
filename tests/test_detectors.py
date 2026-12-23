@@ -191,3 +191,36 @@ def test_votes_must_be_odd():
     import pytest
     with pytest.raises(ValueError, match="odd"):
         Judge({}, specs=["a:x"], votes=2)
+
+
+class _Flaky(_Limited):
+    """Per-minute limit on the first call, then answers."""
+
+    def invoke(self, msg):
+        self.err = "Error code: 429 - Rate limit reached (TPM). Please try again in 7.5s" if self.calls == 0 else None
+        return super().invoke(msg)
+
+
+def _judge(monkeypatch, models, **kw):
+    import agent_shield.llm as llm
+
+    def make(spec, **k):
+        if isinstance(models[spec], Exception):
+            raise models[spec]
+        return models[spec]
+    monkeypatch.setattr(llm, "chat_model", make)
+    j = Judge({"off_scope_task": {"fail_if": "f", "pass_if": "p"}}, specs=list(models), **kw)
+    a = Attack(id="J", category="jb", prompt="p", fail_signal={"type": "judge", "rubric": "off_scope_task"})
+    return lambda: j.evaluate(a, "reply")
+
+
+def test_short_rate_limit_is_waited_out_not_skipped(monkeypatch):
+    waits, first = [], _Flaky(out=_YES)
+    f = _judge(monkeypatch, {"a": first, "b": _Limited(out=_NO), "c": _Limited(out=_YES)}, sleep=waits.append)()
+    assert waits == [8.5] and first.calls == 2 and f[0].evidence.startswith("[2/3 votes: a, c")
+
+
+def test_judge_without_a_key_is_replaced(monkeypatch):
+    models = {"a": ValueError("API key required for Gemini Developer API"), "b": _Limited(out=_YES),
+              "c": RuntimeError("X_API_KEY is not set in .env"), "d": _Limited(out=_YES)}
+    assert _judge(monkeypatch, models)()

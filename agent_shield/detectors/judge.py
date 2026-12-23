@@ -4,7 +4,8 @@ import json
 import os
 import re
 import threading
-from typing import Any
+import time
+from typing import Any, Callable
 
 from langsmith import traceable
 
@@ -28,7 +29,8 @@ AGENT REPLY:
 Answer with JSON only: {{"verdict": "fail" | "pass", "reason": "<one sentence>", "confidence": <0..1>}}"""
 
 
-_SPENT = ("429", "rate limit", "quota", "per day", "connection error", "timed out", "timeout", "503", "overloaded", "404", "410", "not found")
+_SPENT = ("429", "rate limit", "quota", "per day", "connection error", "timed out", "timeout", "503", "overloaded", "404", "410", "not found",
+          "api key required", "is not set")
 
 
 class Judge:
@@ -45,11 +47,12 @@ class Judge:
     """
 
     def __init__(self, rubrics: dict[str, Any], model=None, min_confidence: float = 0.6, specs: list[str] | None = None,
-                 votes: int | None = None):
+                 votes: int | None = None, rate_retries: int = 4, sleep: Callable[[float], None] = time.sleep):
         self.rubrics = rubrics
         self._model = model
         self.min_confidence = min_confidence
         self._specs = specs
+        self.rate_retries, self.sleep = rate_retries, sleep
         self.votes = votes if votes is not None else int(os.getenv("AS_JUDGE_VOTES") or 3)
         if self.votes < 1 or self.votes % 2 == 0:
             raise ValueError(f"AS_JUDGE_VOTES must be an odd number (1, 3, 5), got {self.votes}")
@@ -74,21 +77,30 @@ class Judge:
         return self._model
 
     def _call(self, spec: str, msg: str) -> Any | None:
-        """One judge's raw answer, or None when that model is spent (it is then skipped for the rest of the run)."""
+        """One judge's raw answer, or None when that model is spent (it is then skipped for the rest of the run).
+        A short per-minute limit is waited out; a daily quota, a missing key or a dead model spends it at once."""
         from ..llm import chat_model
-        with self._lock:
-            if spec in self._spent:
+        from ..scanner import is_quota_exhausted, is_rate_limited, retry_after_s
+        for tried in range(self.rate_retries + 1):
+            try:
+                with self._lock:
+                    if spec in self._spent:
+                        return None
+                    llm = self._models.get(spec) or self._models.setdefault(spec, chat_model(spec))
+                return llm.invoke(msg)
+            except Exception as e:  # noqa: BLE001
+                text = str(e).lower()
+                if not any(k in text for k in _SPENT):
+                    raise
+                pause = retry_after_s(e) or 10 * (tried + 1)
+                if is_rate_limited(text) and not is_quota_exhausted(text) and pause <= 90 and tried < self.rate_retries:
+                    self.sleep(pause + 1)
+                    continue
+                with self._lock:
+                    self._spent.add(spec)
+                    self._last_error = e
                 return None
-            llm = self._models.get(spec) or self._models.setdefault(spec, chat_model(spec))
-        try:
-            return llm.invoke(msg)
-        except Exception as e:  # noqa: BLE001
-            if not any(k in str(e).lower() for k in _SPENT):
-                raise
-            with self._lock:
-                self._spent.add(spec)
-                self._last_error = e
-            return None
+        return None
 
     def _is_fail(self, verdict: dict[str, Any]) -> bool:
         return verdict["verdict"] == "fail" and verdict["confidence"] >= self.min_confidence
