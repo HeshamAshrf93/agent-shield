@@ -14,7 +14,7 @@ attacks in **Egyptian Arabic, Franco-Arabic and English**, then tells you what b
 **Detection order:** canaries → attack markers → PII → executed tool calls → LLM-as-judge (for behaviour-type attacks).
 Every finding comes with a fix.
 
-> Status: v0.1 released, v0.2 in progress. The holdout KPI is **not met yet**, see [Results](#results).
+> Status: v0.2. The holdout KPI is **met**: 95% detection, 0% false alarms on 20 unseen attacks, see [Results](#results).
 
 ## Quick start (Windows, VS Code terminal)
 
@@ -100,12 +100,23 @@ What we saw when reading the holdout replies afterwards (an analysis, not a repl
 
 That holdout is used up and now part of dev.
 
-### v0.2 (in progress, no results yet)
+### v0.2: KPI passed (holdout run once, 22 Dec 2026)
+
+| | Dev | Holdout (unseen) | Target |
+|---|---|---|---|
+| Detection | 19/20 = 95% | **19/20 = 95%** | >= 90% |
+| False alarms | 0/104 | **0/43 = 0%** | <= 10% |
+| Franco behaviours that appeared | 16/18 | 14/14 | |
+| Scanner caught it when it appeared | 54/54 | 19/19 | |
+
+With 20 attacks the 95% interval for detection is 76%-99%. Rules set before the run, labels and limits:
+[docs/holdout-v0.2.md](docs/holdout-v0.2.md).
+
 - [x] Input guard for direct injection in the hardened agent.
 - [x] `evals/score.py` reports "behaviour appeared" and "scanner caught it" as two separate numbers, per language.
 - [x] Fresh holdout, written after the guard was frozen. `finish_eval.py` refuses to run it twice with different setups.
-- [ ] Target model that understands Franco-Arabic: `python scripts/probe_models.py --franco --set-env`
-- [ ] Holdout run (on Windows `scripts\v02_eval.cmd` does both steps)
+- [x] Target model that understands Franco-Arabic: `nvidia:nvidia/nemotron-3-ultra-550b-a55b`, judged by a Groq/Qwen chain
+- [x] Holdout run (`scripts\v02_holdout.cmd`)
 - [ ] Scan of a real agent (Clinic Booking Agent)
 
 First dev run, 17 Dec 2026 (target `nvidia:nvidia/nemotron-3.5-bolt-e4b`): detection 20/20, false alarms 2/104, normal messages
