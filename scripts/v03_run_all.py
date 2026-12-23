@@ -1,4 +1,4 @@
-"""One click (VS Code "Run Python File"): v0.3 step 1 then step 2. Never runs the holdout.
+"""One click (open v03_run_all.cmd in VS Code, Terminal > Run Active File): v0.3 step 1 then step 2. Never runs the holdout.
 
 Runs v03_judge_vote.cmd, then v03_dev.cmd, and copies everything they print to reports/v03-run.log.
 Windows is kept awake until it ends. Safe to run again: the dev run resumes.
