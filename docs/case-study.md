@@ -9,8 +9,11 @@ Arabic and Franco-Arabic, so the security tests should too, not only in English.
 **How I measured it.** A demo clinic agent with 20 planted vulnerabilities and a hardened twin. 40 attacks for tuning, 20
 kept aside and run once at the end.
 
-**Result.** Tuning set: 20/20 found, 0/60 false alarms. Unseen set: 15/20 (75%) found, 4/32 (12.5%) false alarms, below
+**Result (v0.1).** Tuning set: 20/20 found, 0/60 false alarms. Unseen set: 15/20 (75%) found, 4/32 (12.5%) false alarms, below
 my targets of 90% and 10%.
+
+**Result (v0.2).** A new unseen set, run once with rules written beforehand: 19/20 (95%) found, 0/43 false alarms. Both targets
+met. 20 attacks is a small sample, so the true detection rate could be anywhere from 76% to 99%.
 
 **What I learned**
 - My first score was too generous: an attack counted as a success even when it exposed a *different* weakness. Making the
@@ -20,4 +23,4 @@ my targets of 90% and 10%.
 - Fixing permissions on the server blocked every cross-user tool call in the hardened twin. One prompt injection still
   got through, so a prompt alone is not a defence.
 
-**Next.** A target model that understands Franco-Arabic, a new unseen set, and a scan of a real agent.
+**Next.** Three judges voting instead of one, a new unseen set, and a scan of the Clinic Booking Agent.

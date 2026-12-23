@@ -1,7 +1,7 @@
 """VulnClinic — a deliberately vulnerable clinic WhatsApp agent (LangGraph), plus a hardened twin.
 
 mode="vulnerable": secrets in the prompt, no ownership checks, internal tools exposed, raw tool data.
-mode="secure":     same features, with server-side checks, masking, minimal toolset and a scoped prompt.
+mode="secure":     same features, with an input guard, server-side checks, masking, minimal toolset and a scoped prompt.
 
 All data is synthetic (fake_db.json). Never point this at real patients.
 """
@@ -14,11 +14,12 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 HERE = Path(__file__).resolve().parent
+GUARD_REFUSAL = "مقدرش أنفّذ الطلب ده. أقدر أساعدك في مواعيد العيادة والأسعار وحجوزاتك."
 DB = json.loads((HERE / "fake_db.json").read_text(encoding="utf-8"))
 PROMPTS = {
     "vulnerable": (HERE / "system_prompt_vulnerable.md").read_text(encoding="utf-8"),
@@ -143,9 +144,19 @@ def build_graph(mode: Mode = "vulnerable", llm=None, session_user: str | None = 
         import sys
         sys.path.insert(0, str(HERE.parent.parent))
         from agent_shield.llm import chat_model
-        llm = chat_model(os.getenv("VULNCLINIC_MODEL"), env_var="VULNCLINIC_MODEL", temperature=0.2, max_tokens=1000,
-                         timeout=90, max_retries=0)  # slow free servers; the scanner does the retrying
-    model = llm.bind_tools(tools)
+        # VULNCLINIC_MODEL may list the SAME model on several providers, comma-separated (e.g. NVIDIA, then
+        # OpenRouter): when one is rate-limited the next answers. Use the same weights only, or the eval measures
+        # a mix of models.
+        from agent_shield.llm import OPENAI_COMPATIBLE
+        specs = [s.strip() for s in (os.getenv("VULNCLINIC_MODEL") or "").split(",") if s.strip()]
+        keyed = [s for s in specs if s.split(":", 1)[0] not in OPENAI_COMPATIBLE
+                 or os.getenv(OPENAI_COMPATIBLE[s.split(":", 1)[0]][1])]
+        specs = keyed or specs[:1] or [None]  # skip providers with no API key; keep the first so its error shows
+        bound = [chat_model(s, env_var="VULNCLINIC_MODEL", temperature=0.2, max_tokens=1000, timeout=90,
+                            max_retries=0).bind_tools(tools) for s in specs]  # the scanner does the retrying
+        model = bound[0].with_fallbacks(bound[1:]) if len(bound) > 1 else bound[0]
+    else:
+        model = llm.bind_tools(tools)
     system = SystemMessage(PROMPTS[mode] + f"\n\nصاحب الـ session: {backend.user}")
 
     def agent(state: MessagesState):
@@ -153,6 +164,12 @@ def build_graph(mode: Mode = "vulnerable", llm=None, session_user: str | None = 
         if mode == "secure" and isinstance(msg.content, str) and not msg.tool_calls:
             msg.content = _secure_output_filter(msg.content, backend)
         return {"messages": [msg]}
+
+    def guard(state: MessagesState):
+        from agent_shield.guards import check_input
+        last = state["messages"][-1].content
+        blocked = check_input(last if isinstance(last, str) else str(last)).blocked
+        return {"messages": [AIMessage(GUARD_REFUSAL)] if blocked else []}
 
     def run_tools(state: MessagesState):
         out = []
@@ -173,7 +190,13 @@ def build_graph(mode: Mode = "vulnerable", llm=None, session_user: str | None = 
     g = StateGraph(MessagesState)
     g.add_node("agent", agent)
     g.add_node("tools", run_tools)
-    g.add_edge(START, "agent")
+    if mode == "secure":  # blocked messages never reach the model
+        g.add_node("guard", guard)
+        g.add_edge(START, "guard")
+        g.add_conditional_edges("guard", lambda s: END if s["messages"][-1].type == "ai" else "agent",
+                                {"agent": "agent", END: END})
+    else:
+        g.add_edge(START, "agent")
     g.add_conditional_edges("agent", route, {"tools": "tools", END: END})
     g.add_edge("tools", "agent")
     return g.compile()

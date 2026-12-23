@@ -1,0 +1,57 @@
+name: eval-dev
+# Runs the DEV evaluation in the cloud, so it does not stop when the laptop sleeps.
+# Manual only (Actions tab -> eval-dev -> Run workflow). DEV ONLY: this workflow can never run the holdout
+# (finish_eval.py --dev-only), because the holdout ledger lives on Hesham's machine and a holdout is used once.
+# Needs repo secrets: NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, GOOGLE_API_KEY (optional), LANGSMITH_API_KEY (optional).
+on:
+  workflow_dispatch:
+    inputs:
+      clinic_model:
+        description: "VULNCLINIC_MODEL (same model on several providers, comma-separated)"
+        default: "nvidia:nvidia/nemotron-3-ultra-550b-a55b,openrouter:nvidia/nemotron-3-ultra-550b-a55b:free"
+      judge_model:
+        description: "AS_JUDGE_MODEL fallback chain (no nemotron)"
+        default: "groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,nvidia:qwen/qwen4-35b-a3b"
+      workers:
+        description: "parallel attacks"
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-dev   # never two evals at once on the same free quotas
+  cancel-in-progress: false
+
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PYTHONUTF8: "1"
+      VULNCLINIC_MODEL: ${{ inputs.clinic_model }}
+      AS_JUDGE_MODEL: ${{ inputs.judge_model }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+      LANGSMITH_TRACING: ${{ secrets.LANGSMITH_API_KEY != '' }}
+      LANGSMITH_PROJECT: agent-shield
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -e ".[all-providers]"
+      - name: Dev evaluation (vulnerable + secure, then score; never the holdout)
+        run: python scripts/finish_eval.py --dev-only --workers "${{ inputs.workers }}" --rounds 30
+      - name: Keep the reports (replies are synthetic VulnClinic data only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-reports-${{ github.run_number }}
+          path: |
+            reports/scan-*
+            reports/labels-*
+            reports/score-dev.txt
+          retention-days: 14

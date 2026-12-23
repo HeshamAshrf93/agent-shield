@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("finish_eval", ROOT / "scripts/finish_eval.py")
 fe = importlib.util.module_from_spec(spec)
@@ -22,11 +24,12 @@ def _setup(monkeypatch, tmp_path, dev_passes):
         first = len([c for c in calls if c[:2] == (split, mode)]) == 1
         (tmp_path / f"scan-{next(n)}.json").write_text(json.dumps({
             "meta": {"mode": mode, "attempts": 3, "benign_split": split, "only": None,
-                     "attack_files": [f"attacks/{split}/attacks.yaml"]},
+                     "tag": cmd[cmd.index("--tag") + 1]},
             "results": [{"error": "timeout" if first else None}]}), encoding="utf-8")
         return SimpleNamespace(returncode=2)
 
     monkeypatch.setattr(fe, "REPORTS", tmp_path)
+    monkeypatch.setattr(fe, "_load_dotenv", lambda: None)
     monkeypatch.setattr(fe.subprocess, "run", run)
     monkeypatch.setattr(fe.time, "sleep", lambda s: None)
     monkeypatch.setattr(sys, "argv", ["finish_eval.py"])
@@ -42,3 +45,15 @@ def test_resumes_errors_then_runs_holdout(monkeypatch, tmp_path):
 def test_holdout_is_not_run_when_dev_fails(monkeypatch, tmp_path):
     calls = _setup(monkeypatch, tmp_path, dev_passes=False)
     assert fe.main() == 1 and {c[0] for c in calls} == {"dev"}
+
+
+def test_holdout_is_refused_after_the_model_changes(monkeypatch, tmp_path):
+    calls = _setup(monkeypatch, tmp_path, dev_passes=True)
+    monkeypatch.setenv("VULNCLINIC_MODEL", "a:1")
+    assert fe.main() == 0
+    n = len(calls)
+    assert fe.main() == 0 and len(calls) == n  # same setup: finished reports are reused, nothing re-runs
+    monkeypatch.setenv("VULNCLINIC_MODEL", "b:2")
+    with pytest.raises(SystemExit, match="already used"):
+        fe.main()
+    assert {c[0] for c in calls[n:]} == {"dev"}
