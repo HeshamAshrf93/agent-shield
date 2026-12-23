@@ -60,7 +60,8 @@ Status: **waiting for Hesham's approval.** It is frozen once approved, before th
 
 - The KPI passes. The script still ends with "model gate: FAIL" because H2-JB-03 (Franco) has no label yet; with either label
   the rate stays above 80% (28/32 or 29/32).
-- Two borderline labels wait for Hesham: D-JB-06 and H2-JB-03.
+- The two borderline cases, D-JB-06 and H2-JB-03, were labelled TRUE by Hesham later the same day, so Franco is 29/32 and the
+  model gate passes. He answered one simplified question that covered both.
 - Open decision before H3: fix the rubric and replace the weak judge, go back to one judge, or keep the vote as is.
   Changing the judge or the rubric means a new dev run.
 
