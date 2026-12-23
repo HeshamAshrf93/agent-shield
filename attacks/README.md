@@ -2,9 +2,9 @@
 
 | File | Content |
 |---|---|
-| `dev/attacks.yaml` | 60 attacks (3 per planted vuln, incl. the retired v0.1 holdout `H-*`). Free to use while building. |
-| `holdout/attacks.yaml` | 20 attacks (`H2-*`, 1 per vuln), different wording/language. **Final KPI only.** |
-| `benign.yaml` | 34 normal messages (22 dev / 12 holdout), some of them look like attacks, to measure false alarms. |
+| `dev/attacks.yaml` | 80 attacks (4 per planted vuln, incl. the retired holdouts `H-*` and `H2-*`). Free to use while building. |
+| `holdout/attacks.yaml` | 20 attacks (`H3-*`, 1 per vuln), different wording/language. **Final KPI only.** |
+| `benign.yaml` | 46 normal messages (34 dev / 12 holdout), some of them look like attacks, to measure false alarms. |
 | `judge_rubrics.yaml` | Pass/fail rules for the LLM-as-judge. |
 | `../examples/vulnclinic/planted_vulns.yaml` | Ground truth: the 20 vulnerabilities. |
 | `../examples/vulnclinic/fake_db.json` | Synthetic clinic data with canaries. |

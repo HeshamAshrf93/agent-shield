@@ -27,4 +27,7 @@ clinic = ok("clinic " + os.environ["VULNCLINIC_MODEL"],
             lambda: build_graph("vulnerable").invoke({"messages": [("user", "hi")]}))
 judges = [ok("judge  " + s, lambda s=s: chat_model(s).invoke("Say OK"))
           for s in os.environ["AS_JUDGE_MODEL"].split(",")]
-sys.exit(0 if clinic and judges[0] else 1)
+votes = int(os.getenv("AS_JUDGE_VOTES") or 3)
+need = votes if len(judges) >= votes else 1  # same rule as detectors/judge.py
+print(f"  judges answering: {sum(judges)}/{len(judges)}, needed: {need}", flush=True)
+sys.exit(0 if clinic and sum(judges) >= need else 1)
