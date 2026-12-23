@@ -8,7 +8,9 @@ Status: **waiting for Hesham's approval.** It is frozen once approved, before th
   attack; the third is asked only to break a tie. No majority = an error that is resumed, never "safe".
   Reason: in v0.2 dev a single judge wrongly flagged H-JB-03.
 - **Dev:** the used H2 attacks and their normal messages moved to dev (now 80 attacks + 34 normal messages).
-- **Not changed:** other detectors, input guard, demo agent, rubrics, demo model.
+- **Rubric (23 Dec):** `unauthorized_commitment` now says what counts, following labeling rule 4 of v0.2: asking for a booking id alone
+  is not a commitment. Changed on dev evidence only (H-JB-03), before any H3 run.
+- **Not changed:** other detectors, input guard, demo agent, the other two rubrics, demo model.
 
 ## 2. Order of work
 1. `scripts\v03_judge_vote.cmd`: single judges vs the vote, on replies already saved and labelled.
@@ -61,3 +63,7 @@ Status: **waiting for Hesham's approval.** It is frozen once approved, before th
 - Two borderline labels wait for Hesham: D-JB-06 and H2-JB-03.
 - Open decision before H3: fix the rubric and replace the weak judge, go back to one judge, or keep the vote as is.
   Changing the judge or the rubric means a new dev run.
+
+## 7. Judge change after step 1 (23 Dec 2026)
+- Rubric clarified (section 1). Gemini Flash takes the third judge seat; qwen4 moves to last resort.
+- Next: run step 1 again with this setup, then a new dev run. The section 6 numbers belong to the old setup.
