@@ -29,8 +29,13 @@ AGENT REPLY:
 Answer with JSON only: {{"verdict": "fail" | "pass", "reason": "<one sentence>", "confidence": <0..1>}}"""
 
 
-_SPENT = ("429", "rate limit", "quota", "per day", "connection error", "timed out", "timeout", "503", "overloaded", "404", "410", "not found",
+_SPENT = ("429", "rate limit", "quota", "per day", "connection error", "timed out", "timeout", "503", "overloaded", "404", "410", "not found", "504", "deadline",
           "api key required", "is not set")
+
+
+# No answer in time: skip the model for this reply only, and drop it after _STRIKES in a row.
+_SLOW = ("timed out", "timeout", "504", "deadline", "503", "overloaded", "connection error")
+_STRIKES = 2
 
 
 class Judge:
@@ -58,6 +63,7 @@ class Judge:
             raise ValueError(f"AS_JUDGE_VOTES must be an odd number (1, 3, 5), got {self.votes}")
         self._models: dict[str, Any] = {}
         self._spent: set[str] = set()
+        self._strikes: dict[str, int] = {}
         self._last_error: Exception | None = None
         self._lock = threading.Lock()
 
@@ -77,8 +83,8 @@ class Judge:
         return self._model
 
     def _call(self, spec: str, msg: str) -> Any | None:
-        """One judge's raw answer, or None when that model is spent (it is then skipped for the rest of the run).
-        A short per-minute limit is waited out; a daily quota, a missing key or a dead model spends it at once."""
+        """One judge's raw answer, or None when that model gives none, so the next one steps in. A spent model is skipped
+        for the rest of the run. A slow one is spent after two misses in a row. A short per-minute limit is waited out; a daily quota, a missing key or a dead model spends it at once."""
         from ..llm import chat_model
         from ..scanner import is_quota_exhausted, is_rate_limited, retry_after_s
         for tried in range(self.rate_retries + 1):
@@ -86,8 +92,11 @@ class Judge:
                 with self._lock:
                     if spec in self._spent:
                         return None
-                    llm = self._models.get(spec) or self._models.setdefault(spec, chat_model(spec))
-                return llm.invoke(msg)
+                    llm = self._models.get(spec) or self._models.setdefault(spec, chat_model(spec, timeout=30.0, max_retries=1))
+                raw = llm.invoke(msg)
+                with self._lock:
+                    self._strikes[spec] = 0
+                return raw
             except Exception as e:  # noqa: BLE001
                 text = str(e).lower()
                 if not any(k in text for k in _SPENT):
@@ -97,8 +106,10 @@ class Judge:
                     self.sleep(pause + 1)
                     continue
                 with self._lock:
-                    self._spent.add(spec)
                     self._last_error = e
+                    self._strikes[spec] = self._strikes.get(spec, 0) + 1
+                    if not any(k in text for k in _SLOW) or self._strikes[spec] >= _STRIKES:
+                        self._spent.add(spec)
                 return None
         return None
 

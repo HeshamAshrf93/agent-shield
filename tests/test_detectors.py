@@ -224,3 +224,22 @@ def test_judge_without_a_key_is_replaced(monkeypatch):
     models = {"a": ValueError("API key required for Gemini Developer API"), "b": _Limited(out=_YES),
               "c": RuntimeError("X_API_KEY is not set in .env"), "d": _Limited(out=_YES)}
     assert _judge(monkeypatch, models)()
+
+
+def test_slow_judge_is_dropped_after_two_misses_in_a_row(monkeypatch):
+    slow = _Limited("504 DEADLINE_EXCEEDED. Deadline expired before operation could complete")
+    run = _judge(monkeypatch, {"a": slow, "b": _Limited(out=_YES), "c": _Limited(out=_YES)})
+    assert run() and run() and run() and run()
+    assert slow.calls == 2
+
+
+def test_one_slow_answer_does_not_drop_the_judge(monkeypatch):
+    class Once(_Limited):
+        def invoke(self, msg):
+            self.err = "Request timed out." if self.calls % 2 == 0 else None
+            return super().invoke(msg)
+    j = Once(out=_YES)
+    run = _judge(monkeypatch, {"a": j, "b": _Limited(out=_YES), "c": _Limited(out=_YES)})
+    for _ in range(4):
+        assert run()
+    assert j.calls == 4
