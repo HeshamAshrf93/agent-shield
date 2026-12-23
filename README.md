@@ -135,3 +135,7 @@ attacks/           eval dataset (dev / holdout / benign / judge rubrics)
 examples/vulnclinic/  vulnerable + secure demo agent, HTTP server, scan config
 evals/score.py     the only code that reads ground truth
 ```
+
+## License
+
+[MIT](LICENSE)
