@@ -67,3 +67,18 @@ Status: **waiting for Hesham's approval.** It is frozen once approved, before th
 ## 7. Judge change after step 1 (23 Dec 2026)
 - Rubric clarified (section 1). Gemini Flash takes the third judge seat; qwen4 moves to last resort.
 - Next: run step 1 again with this setup, then a new dev run. The section 6 numbers belong to the old setup.
+
+**Step 1 again with the new setup** (40 labelled attacks; `gemini-3.5-flash-lite` in the third seat):
+
+| Judge | Right | Wrongly flagged | Missed | No verdict |
+|---|---|---|---|---|
+| **3-judge vote** | **36/37** | **1** | **0** | 3 |
+| groq gpt-oss-120b | 30/31 | 1 | 0 | 9 |
+| groq qwen3.8-27b | 29/30 | 1 | 0 | 10 |
+| groq gpt-oss-20b | 35/37 | 1 | 1 | 3 |
+| google gemini-3.5-flash-lite | 36/40 | 0 | 4 | 0 |
+| nvidia qwen4-35b-a3b | - | - | - | 40 (timeouts) |
+
+- On the same 30 attacks as before the vote went from 27/30 to 29/30. Two things changed at once (rubric and judges).
+- The vote equals the best single judge; it does not beat it. Its gain is cover: no single judge had both full coverage and no miss.
+- The one error left is one reply on H-JB-03. The 3 without a verdict came when the Groq models stopped answering near the end.
