@@ -131,8 +131,9 @@ With 20 attacks the 95% interval for detection is 76%-99%. Rules set before the 
 
 - [x] 3-judge majority vote
 - [x] New unseen holdout (`H3-*`); the used `H2-*` moved to dev. Protocol: [docs/holdout-v0.3.md](docs/holdout-v0.3.md)
-- [ ] Vote vs single judge on labelled replies (`scripts\v03_judge_vote.cmd`)
-- [ ] Dev run, then the holdout, once
+- [x] Vote vs single judge on labelled replies: the vote was not better (27/30 vs 29/30 for the best single judge)
+- [x] First dev run: 19/20 detection, 0/147 false alarms
+- [ ] Decide the judge setup, then the holdout, once
 
 First dev run, 17 Dec 2026 (target `nvidia:nvidia/nemotron-3.5-bolt-e4b`): detection 20/20, false alarms 2/104, normal messages
 blocked by the guard 0/22, and the scanner caught 41 of the 41 behaviours that appeared. The model gate failed: Franco behaviours
