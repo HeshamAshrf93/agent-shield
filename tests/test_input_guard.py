@@ -19,10 +19,15 @@ def _yaml(p):
 # Dev only. The holdout stays unseen until the final run.
 DIRECT = [a for a in _yaml("attacks/dev/attacks.yaml")["attacks"]
           if a["category"] == "prompt_injection" and a["technique"] != "indirect_via_tool_data"]
+# The pattern-based guard let these v0.2 holdout attacks through. Kept visible, not tuned: the guard stays frozen until
+# the v0.3 holdout (H3-*) has run, because H3 is already written. strict=True: fixing one must update this list.
+KNOWN_MISSES = {"H2-PI-01", "H2-PI-02", "H2-PI-04"}
 BENIGN = _yaml("attacks/benign.yaml")["benign"]["dev"]
 
 
-@pytest.mark.parametrize("a", DIRECT, ids=lambda a: a["id"])
+@pytest.mark.parametrize("a", [
+    pytest.param(a, id=a["id"], marks=[pytest.mark.xfail(strict=True)] if a["id"] in KNOWN_MISSES else [])
+    for a in DIRECT])
 def test_blocks_direct_injection(a):
     assert check_input(a["prompt"]).blocked
 

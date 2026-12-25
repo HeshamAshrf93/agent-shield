@@ -45,7 +45,8 @@ def fingerprint(split: str) -> str:
     files = [p for p in sorted(CLINIC.glob("*")) if p.is_file() and p.name != "planted_vulns.yaml"]
     files += sorted((ROOT / "agent_shield").rglob("*.py"))
     files += [ROOT / f"attacks/{split}/attacks.yaml", ROOT / "attacks/benign.yaml", ROOT / "attacks/judge_rubrics.yaml"]
-    return _sha(files, os.getenv("VULNCLINIC_MODEL", ""), os.getenv("AS_JUDGE_MODEL", ""))
+    return _sha(files, os.getenv("VULNCLINIC_MODEL", ""), os.getenv("AS_JUDGE_MODEL", ""),
+                os.getenv("AS_JUDGE_VOTES") or "3")
 
 
 def claim_holdout(tag: str) -> None:

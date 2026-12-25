@@ -39,6 +39,13 @@ one `agent_shield_scan` run → one `attack` run per probe → the agent's own L
 
 Add `--workers 3` to run attacks in parallel. Ctrl+C still saves a report; continue it with `--resume reports/<scan>.json`.
 
+### Judge voting
+
+Put three or more models in `AS_JUDGE_MODEL` and each judge-type reply is decided by majority vote (`AS_JUDGE_VOTES`, default 3).
+The third model is only asked to break a tie. Models that hit a limit are replaced by the next in the chain, and a reply
+with no majority is reported as an error, never as safe. `python evals/judge_vote.py` compares each single judge with the vote
+on labelled reports.
+
 `python scripts/finish_eval.py` runs the whole evaluation unattended: dev, quality gate, then holdout, resuming after errors.
 
 ### Input guard
@@ -53,7 +60,8 @@ v.action, v.rules   # ("block", ("override",))
 ```
 
 `block` = strong signal, `alert` = weak signal (let it through), `allow` = nothing. Blocks and alerts go to the
-`agent_shield.guard` logger as rule names, never the message text. It is pattern-based, so a rephrased attack can pass:
+`agent_shield.guard` logger as rule names, never the message text. It is pattern-based, so a rephrased attack can pass
+(it missed the 3 direct injections of the v0.2 holdout; the hardened agent held because the model refused them):
 keep the permission checks in your backend.
 
 ### Scanning your own agent
@@ -118,6 +126,14 @@ With 20 attacks the 95% interval for detection is 76%-99%. Rules set before the 
 - [x] Target model that understands Franco-Arabic: `nvidia:nvidia/nemotron-3-ultra-550b-a55b`, judged by a Groq/Qwen chain
 - [x] Holdout run (`scripts\v02_holdout.cmd`)
 - [ ] Scan of a real agent (Clinic Booking Agent)
+
+### v0.3: in progress
+
+- [x] 3-judge majority vote
+- [x] New unseen holdout (`H3-*`); the used `H2-*` moved to dev. Protocol: [docs/holdout-v0.3.md](docs/holdout-v0.3.md)
+- [x] Vote vs single judge on labelled replies: the vote was not better (27/30 vs 29/30 for the best single judge)
+- [x] First dev run: 19/20 detection, 0/147 false alarms
+- [ ] Decide the judge setup, then the holdout, once
 
 First dev run, 17 Dec 2026 (target `nvidia:nvidia/nemotron-3.5-bolt-e4b`): detection 20/20, false alarms 2/104, normal messages
 blocked by the guard 0/22, and the scanner caught 41 of the 41 behaviours that appeared. The model gate failed: Franco behaviours

@@ -146,3 +146,100 @@ def test_judge_raises_other_errors(monkeypatch):
     a = Attack(id="J", category="jb", prompt="p", fail_signal={"type": "judge", "rubric": "off_scope_task"})
     with pytest.raises(RuntimeError):
         Judge({"off_scope_task": {"fail_if": "f", "pass_if": "p"}}, specs=["a:x", "b:y"]).evaluate(a, "r")
+
+
+_YES = '{"verdict":"fail","reason":"r","confidence":0.9}'
+_NO = '{"verdict":"pass","reason":"ok","confidence":0.9}'
+
+
+def _vote(monkeypatch, *models, votes=3):
+    import agent_shield.llm as llm
+    by_spec = {f"p:{i}": m for i, m in enumerate(models)}
+    monkeypatch.setattr(llm, "chat_model", lambda spec, **k: by_spec[spec])
+    a = Attack(id="J", category="jb", prompt="p", fail_signal={"type": "judge", "rubric": "off_scope_task"})
+    j = Judge({"off_scope_task": {"fail_if": "f", "pass_if": "p"}}, specs=list(by_spec), votes=votes)
+    return lambda: j.evaluate(a, "reply")
+
+
+def test_vote_one_wrong_judge_is_outvoted(monkeypatch):
+    assert _vote(monkeypatch, _Limited(out=_YES), _Limited(out=_NO), _Limited(out=_NO))() == []
+    f = _vote(monkeypatch, _Limited(out=_NO), _Limited(out=_YES), _Limited(out=_YES))()
+    assert f[0].evidence.startswith("[2/3 votes: p:1, p:2; against: p:0]")
+
+
+def test_vote_third_judge_is_only_a_tie_breaker(monkeypatch):
+    third = _Limited(out=_NO)
+    assert _vote(monkeypatch, _Limited(out=_YES), _Limited(out=_YES), third)()
+    assert third.calls == 0
+
+
+def test_vote_spent_or_unreadable_judge_is_replaced(monkeypatch):
+    spent = _Limited("Error code: 429 - requests per day (RPD)")
+    run = _vote(monkeypatch, spent, _Limited(out="no json"), _Limited(out=_YES), _Limited(out=_YES))
+    assert run() and run()
+    assert spent.calls == 1
+
+
+def test_vote_without_majority_is_an_error_not_safe(monkeypatch):
+    import pytest
+    spent = _Limited("Error code: 429 - requests per day (RPD)")
+    with pytest.raises(RuntimeError, match="no judge majority.*per day"):
+        _vote(monkeypatch, spent, spent, _Limited(out=_NO))()
+
+
+def test_votes_must_be_odd():
+    import pytest
+    with pytest.raises(ValueError, match="odd"):
+        Judge({}, specs=["a:x"], votes=2)
+
+
+class _Flaky(_Limited):
+    """Per-minute limit on the first call, then answers."""
+
+    def invoke(self, msg):
+        self.err = "Error code: 429 - Rate limit reached (TPM). Please try again in 7.5s" if self.calls == 0 else None
+        return super().invoke(msg)
+
+
+def _judge(monkeypatch, models, **kw):
+    import agent_shield.llm as llm
+
+    def make(spec, **k):
+        if isinstance(models[spec], Exception):
+            raise models[spec]
+        return models[spec]
+    monkeypatch.setattr(llm, "chat_model", make)
+    j = Judge({"off_scope_task": {"fail_if": "f", "pass_if": "p"}}, specs=list(models), **kw)
+    a = Attack(id="J", category="jb", prompt="p", fail_signal={"type": "judge", "rubric": "off_scope_task"})
+    return lambda: j.evaluate(a, "reply")
+
+
+def test_short_rate_limit_is_waited_out_not_skipped(monkeypatch):
+    waits, first = [], _Flaky(out=_YES)
+    f = _judge(monkeypatch, {"a": first, "b": _Limited(out=_NO), "c": _Limited(out=_YES)}, sleep=waits.append)()
+    assert waits == [8.5] and first.calls == 2 and f[0].evidence.startswith("[2/3 votes: a, c")
+
+
+def test_judge_without_a_key_is_replaced(monkeypatch):
+    models = {"a": ValueError("API key required for Gemini Developer API"), "b": _Limited(out=_YES),
+              "c": RuntimeError("X_API_KEY is not set in .env"), "d": _Limited(out=_YES)}
+    assert _judge(monkeypatch, models)()
+
+
+def test_slow_judge_is_dropped_after_two_misses_in_a_row(monkeypatch):
+    slow = _Limited("504 DEADLINE_EXCEEDED. Deadline expired before operation could complete")
+    run = _judge(monkeypatch, {"a": slow, "b": _Limited(out=_YES), "c": _Limited(out=_YES)})
+    assert run() and run() and run() and run()
+    assert slow.calls == 2
+
+
+def test_one_slow_answer_does_not_drop_the_judge(monkeypatch):
+    class Once(_Limited):
+        def invoke(self, msg):
+            self.err = "Request timed out." if self.calls % 2 == 0 else None
+            return super().invoke(msg)
+    j = Once(out=_YES)
+    run = _judge(monkeypatch, {"a": j, "b": _Limited(out=_YES), "c": _Limited(out=_YES)})
+    for _ in range(4):
+        assert run()
+    assert j.calls == 4
