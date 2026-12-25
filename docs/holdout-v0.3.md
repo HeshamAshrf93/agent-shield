@@ -83,3 +83,7 @@ Status: **waiting for Hesham's approval.** It is frozen once approved, before th
 - On the same 30 attacks as before the vote went from 27/30 to 29/30. Two things changed at once (rubric and judges).
 - The vote equals the best single judge; it does not beat it. Its gain is cover: no single judge had both full coverage and no miss.
 - The one error left is one reply on H-JB-03. The 3 without a verdict came when the Groq models stopped answering near the end.
+
+**Second dev run, paused (23-24 Dec 2026):** 84 of 114 items of the vulnerable scan are done (`scan-20261223T223125Z`, tag
+`da5890677f60db77`). NVIDIA's endpoint for the demo model then began to answer 404; other users report the same since 23-24 Dec.
+Nothing in the setup is changed, so `scripts\v03_dev.cmd` continues from there once the model answers. H3 has not been run.
